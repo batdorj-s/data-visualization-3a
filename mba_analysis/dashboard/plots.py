@@ -339,18 +339,41 @@ def shot_cells(shots: pd.DataFrame, size: float = 1.0, min_n: int = 5) -> pd.Dat
     return c[(c.n >= min_n) & (c.cy <= 10.5)]
 
 
+SHOT_DOTS_MAX = 400  # үүнээс цөөн шидэлттэй (тоглогч, жижиг багц) бол шидэлт бүрийг тусад нь зурна
+
+
+def shot_map_mode(shots: pd.DataFrame) -> str:
+    """"dots" = шидэлт бүрийг цэгээр; "grid" = 1×1 м нүдээр нэгтгэнэ (олон шидэлттэй үед)."""
+    return "dots" if int(shots.location_ok.sum()) < SHOT_DOTS_MAX else "grid"
+
+
 def px_shot_map(shots: pd.DataFrame, league_pps: float, title: str) -> go.Figure:
-    c = shot_cells(shots, min_n=max(3, len(shots) // 800))
+    """Цөөн шидэлттэй үед (жишээ нь нэг тоглогч) нүдээр нэгтгэвэл ихэнх нүд 1–2 шидэлттэй болж, доод хязгаараар
+    шүүхэд шидэлтүүд алга болдог (баруун талын бүсийн баганатай зөрнө). Тиймээс тэр үед шидэлт бүрийг зурна."""
     fig = go.Figure(court_traces())
-    if len(c):
-        fig.add_trace(go.Scatter(
-            x=c.cx, y=c.cy, mode="markers", showlegend=False,
-            marker=dict(symbol="square", size=(8 + 30 * np.sqrt(c.n / c.n.max())).tolist(), color=c.pps,
-                        colorscale="RdBu_r", cmid=league_pps, cmin=0.4, cmax=1.8, line=dict(width=0),
-                        colorbar=dict(title=dict(text="Оноо /<br>шидэлт", side="top"), thickness=12, len=0.7)),
-            customdata=np.c_[c.n, c.fg],
-            hovertemplate="%{customdata[0]} шидэлт<br>Оносон %{customdata[1]:.0%}<br>Шидэлт бүрт %{marker.color:.2f} "
-                          "оноо<extra></extra>"))
+    if shot_map_mode(shots) == "dots":
+        s = shots[shots.location_ok & (shots.court_x <= 10.5)]
+        for made, name, color, symbol in ((True, "Оносон", PALETTE["green"], "circle"),
+                                          (False, "Алдсан", PALETTE["vermillion"], "x-thin-open")):
+            part = s[s.made.astype(bool) == made]
+            fig.add_trace(go.Scatter(
+                x=part.court_y, y=part.court_x, mode="markers", name=f"{name} ({len(part)})",
+                marker=dict(symbol=symbol, size=9, color=color, opacity=0.85,
+                            line=dict(width=1.6 if not made else 0.6, color=color if not made else "white")),
+                customdata=np.c_[part.zone, part.pts],
+                hovertemplate=f"{name}<br>%{{customdata[0]}}<br>%{{customdata[1]}} оноо<extra></extra>"))
+        fig.update_layout(legend=dict(orientation="h", yanchor="bottom", y=-0.08, x=0.5, xanchor="center"))
+    else:
+        c = shot_cells(shots, min_n=max(3, len(shots) // 800))
+        if len(c):
+            fig.add_trace(go.Scatter(
+                x=c.cx, y=c.cy, mode="markers", showlegend=False,
+                marker=dict(symbol="square", size=(8 + 30 * np.sqrt(c.n / c.n.max())).tolist(), color=c.pps,
+                            colorscale="RdBu_r", cmid=league_pps, cmin=0.4, cmax=1.8, line=dict(width=0),
+                            colorbar=dict(title=dict(text="Оноо /<br>шидэлт", side="top"), thickness=12, len=0.7)),
+                customdata=np.c_[c.n, c.fg],
+                hovertemplate="%{customdata[0]} шидэлт<br>Оносон %{customdata[1]:.0%}<br>Шидэлт бүрт %{marker.color:.2f} "
+                              "оноо<extra></extra>"))
     fig.update_xaxes(visible=False, range=[-0.3, 15.3])
     fig.update_yaxes(visible=False, range=[-0.3, 10.8], scaleanchor="x", scaleratio=1)
     return _layout(fig, title, height=470)
