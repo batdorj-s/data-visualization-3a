@@ -776,3 +776,95 @@ def px_import_age(im: pd.DataFrame) -> go.Figure:
     fig.update_xaxes(title="Нас (тухайн улирал эхлэхэд)")
     fig.update_yaxes(title="Оноо / тоглолт (MBA)")
     return _layout(fig, "Нас ба MBA дахь оноо (өнгө = өмнөх хамгийн өндөр түвшин)", height=460)
+
+
+# ---------------------------------------------------------------- эргэлтийн задаргаа (10–23 оноо)
+W_COLOR, L_COLOR = PALETTE["green"], "#64748B"
+
+
+def cb_flip_table(g: pd.DataFrame) -> pd.DataFrame:
+    """Ялагч ба ялагдагчийн үзүүлэлт эргэлтийн өмнө ба эргэлтийн цонхонд (бүх тоглолтын нийлбэрээр)."""
+    rows = []
+    for team, p in (("Ялагч", "w"), ("Ялагдагч", "l")):
+        for phase, pre in (("Эргэлтийн өмнө", "pre_"), ("Эргэлтийн үед", "")):
+            k = f"{pre}{p}"
+            fga = g[f"{k}_2pa"].sum() + g[f"{k}_3pa"].sum()
+            poss = g[f"{k}_poss"].sum()
+            rows.append({"team": team, "phase": phase,
+                         "efg": (g[f"{k}_2pm"].sum() + 1.5 * g[f"{k}_3pm"].sum()) / fga,
+                         "tp": g[f"{k}_3pm"].sum() / max(g[f"{k}_3pa"].sum(), 1),
+                         "tov": 100 * g[f"{k}_tov"].sum() / poss, "ppp": g[f"{k}_pts"].sum() / poss})
+    return pd.DataFrame(rows)
+
+
+def px_cb_flip(g: pd.DataFrame) -> go.Figure:
+    t = cb_flip_table(g)
+    metrics = [("efg", "Шидэлтийн оновч", ".0%"), ("tp", "3 онооны хувь", ".0%"),
+               ("tov", "Бөмбөг алдалт / 100 эзэмшил", ".0f"), ("ppp", "Оноо / эзэмшил", ".2f")]
+    fig = make_subplots(rows=1, cols=4, subplot_titles=[m[1] for m in metrics], horizontal_spacing=0.08)
+    for c, (key, label, fmt) in enumerate(metrics, start=1):
+        for team, color in (("Ялагч", W_COLOR), ("Ялагдагч", L_COLOR)):
+            pre = t[(t.team == team) & (t.phase == "Эргэлтийн өмнө")][key].iloc[0]
+            dur = t[(t.team == team) & (t.phase == "Эргэлтийн үед")][key].iloc[0]
+            fig.add_trace(go.Scatter(x=[pre, dur], y=[team, team], mode="lines", line=dict(color=color, width=3),
+                                     showlegend=False, hoverinfo="skip"), row=1, col=c)
+            for val, phase, sym in ((pre, "Эргэлтийн өмнө", "circle-open"), (dur, "Эргэлтийн үед", "circle")):
+                fig.add_trace(go.Scatter(x=[val], y=[team], mode="markers", name=phase, legendgroup=phase,
+                                         showlegend=(c == 1 and team == "Ялагч"),
+                                         marker=dict(symbol=sym, size=13, color=color, line=dict(width=2.5, color=color)),
+                                         hovertemplate=f"{team}, {phase}<br>{label}: %{{x:{fmt}}}<extra></extra>"),
+                              row=1, col=c)
+        fig.update_xaxes(tickformat=fmt if "%" in fmt else None, row=1, col=c)
+    fig.update_yaxes(categoryorder="array", categoryarray=["Ялагдагч", "Ялагч"])
+    for c in range(2, 5):
+        fig.update_yaxes(showticklabels=False, row=1, col=c)
+    fig.update_annotations(font=dict(size=12))
+    return _layout(fig, "Хоцорсон баг гэнэт «халж», тэргүүлж байсан баг «хөрдөг»", height=300)
+
+
+def px_cb_factors(f: pd.DataFrame, show_ci: bool = True) -> go.Figure:
+    d = f.sort_values("share")
+    fig = go.Figure(go.Bar(x=d.share, y=d.label, orientation="h", marker_color=W_COLOR, name="Эргэлтийн үед",
+                           error_x=dict(type="data", symmetric=False, array=d.hi - d.share, arrayminus=d.share - d.lo,
+                                        color="#334155", thickness=1.5) if show_ci else None,
+                           customdata=np.c_[d.lo, d.hi, d.n],
+                           hovertemplate="%{y}: %{x:.0%} тоглолтод (95% хүрээ %{customdata[0]:.0%}–%{customdata[1]:.0%}, "
+                                         "n=%{customdata[2]})<extra>Эргэлтийн үед</extra>"))
+    fig.add_trace(go.Scatter(x=d.base_share, y=d.label, mode="markers", name="Бүх ялалт (бүтэн тоглолт)",
+                             marker=dict(symbol="diamond", size=12, color=INK, line=dict(width=1, color="white")),
+                             hovertemplate="%{y}: бүх ялагчдын %{x:.0%}<extra>Суурь</extra>"))
+    fig.add_vline(x=0.5, line_dash="dash", line_color=NEUTRAL, annotation_text="50% = давуу биш",
+                  annotation_position="bottom right", annotation_font=dict(size=11, color="#475569"))
+    fig.update_xaxes(tickformat=".0%", range=[0, 1.05], title="Ялагч өрсөлдөгчөөсөө давуу байсан тоглолтын хувь")
+    return _layout(fig, "Эргэлтийн үед ялагч юугаараа давуу байв", height=380)
+
+
+def px_cb_timing(g: pd.DataFrame) -> go.Figure:
+    fig = go.Figure(go.Scatter(
+        x=g.t0_elapsed / 60, y=g.deficit, mode="markers",
+        marker=dict(size=(6 + 2.2 * g.run_max).tolist(), color=W_COLOR, opacity=0.65, line=dict(width=1, color="white")),
+        customdata=np.c_[g.date, g.winner, g.loser, g.run_max, g.top_name.fillna("—"), g.top_pts],
+        hovertemplate="<b>%{customdata[1]}</b> ↺ %{customdata[2]} (%{customdata[0]})<br>%{y} оноогоор хоцорсон, "
+                      "%{x:.0f}-р минутаас эргэлт эхэлсэн<br>хамгийн урт гүйлт %{customdata[3]}–0<br>"
+                      "эргэлтэд хамгийн их оноо: %{customdata[4]} (%{customdata[5]})<extra></extra>"))
+    for q in (10, 20, 30):
+        fig.add_vline(x=q, line_color="#E2E8F0", line_width=1)
+    for q, x in enumerate((5, 15, 25, 35), start=1):
+        fig.add_annotation(x=x, y=1.02, yref="paper", text=f"{q}-р үе", showarrow=False, font=dict(size=11, color="#475569"))
+    fig.update_xaxes(title="Эргэлт эхэлсэн минут (хамгийн их хоцрогдолд сүүлд хүрсэн)", range=[0, 41])
+    fig.update_yaxes(title="Хоцорсон оноо")
+    return _layout(fig, "Эргэлт хэзээ эхэлсэн бэ (том тойрог = урт хариугүй гүйлт)", height=380, showlegend=False)
+
+
+def px_cb_heroes(pl: pd.DataFrame, n: int = 10) -> go.Figure:
+    t = (pl.groupby(["player_id", "player_name", "is_import"], as_index=False)
+           .agg(pts=("pts", "sum"), games=("game_id", "nunique"), team=("team", "last"))
+           .nlargest(n, "pts").sort_values("pts"))
+    fig = go.Figure(go.Bar(x=t.pts, y=t.player_name, orientation="h",
+                           marker_color=[IMPORT_COLORS[bool(v)] for v in t.is_import],
+                           text=[f"{p} оноо · {k} тоглолт" for p, k in zip(t.pts, t.games)], textposition="outside",
+                           customdata=np.c_[t.team.fillna(""), np.where(t.is_import, "гадаад", "дотоод")],
+                           hovertemplate="%{y} (%{customdata[0]}, %{customdata[1]})<br>эргэлтийн цонхонд нийт %{x} оноо"
+                                         "<extra></extra>"))
+    fig.update_xaxes(title="Эргэлтийн цонхонд авсан нийт оноо", range=[0, t.pts.max() * 1.35])
+    return _layout(fig, "Эргэлтэд хамгийн их оноо авсан тоглогчид", height=380, showlegend=False)

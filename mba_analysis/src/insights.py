@@ -259,3 +259,117 @@ def plus_minus_season(pmg: pd.DataFrame, player_games: pd.DataFrame, n_boot: int
                      "pm40": pm40, "pm40_lo": float(np.percentile(boot, 2.5)), "pm40_hi": float(np.percentile(boot, 97.5)),
                      "off40": off40, "on_off40": pm40 - off40})
     return pd.DataFrame(rows)
+
+
+# ---------- Эргэлтийн задаргаа ----------
+def _side_stats(e: pd.DataFrame, side: str) -> dict:
+    """Нэг талын үзүүлэлт: оноо, 2/3 оноо ба торгуулийн оносон/шидсэн, бөмбөг алдалт, таслалт, самбар, алдаа, эзэмшил."""
+    s = e[e.side == side]
+    made = s.made.astype(str).str.lower() == "true"
+    out = {"pts": int(s.points.sum())}
+    for typ, key in (("2pt", "2p"), ("3pt", "3p"), ("ft", "ft")):
+        t = s.type == typ
+        out[f"{key}m"], out[f"{key}a"] = int((t & made).sum()), int(t.sum())
+    reb = s[s.type == "reb"].text.astype(str)
+    out.update(tov=int((s.type == "tov").sum()), stl=int((s.type == "stl").sum()), blk=int((s.type == "blk").sum()),
+               oreb=int(reb.str.contains("offensive").sum()), dreb=int(reb.str.contains("defensive").sum()),
+               fouls=int((s.type == "foul").sum()))
+    out["poss"] = out["2pa"] + out["3pa"] + 0.44 * out["fta"] - out["oreb"] + out["tov"]
+    return out
+
+
+def comeback_anatomy(pbp: pd.DataFrame, imp: dict, min_deficit: int = 10, max_deficit: int = 99
+                     ) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Ялагч баг min_deficit–max_deficit оноогоор хоцорч байгаад ялсан тоглолт бүрийн эргэлтийг задлана.
+
+    Эргэлтийн цонх = ялагч хамгийн их хоцрогдолдоо СҮҮЛД хүрсэн мөчөөс тоглолтын төгсгөл хүртэл. Цонхонд хоёр
+    талын шидэлт, бөмбөг алдалт, самбар, хамгийн урт хариугүй гүйлт (run), хэн оноо авсан (сэлгээ / гадаад тоглогчийн
+    хувь) зэргийг тоолно. Цонхны өмнөх хэсгийг (pre_*) харьцуулахад ашиглана. Буцаана: (тоглолтын хүснэгт,
+    тоглогч бүрийн цонхны оноо).
+    """
+    games, players = [], []
+    for gid, d in pbp.sort_values(["game_id", "seq"]).groupby("game_id", sort=False):
+        final = int(d.margin.iloc[-1])
+        if final == 0:
+            continue
+        sign = 1 if final > 0 else -1
+        w, l = ("home", "away") if sign > 0 else ("away", "home")
+        wm = d.margin.to_numpy() * sign
+        deficit = int(max(0, -wm.min()))
+        if not (min_deficit <= deficit <= max_deficit):
+            continue
+        # Онооны багана нэг секундэд болсон үйл явдлуудын (алдаа → торгууль) эхнийх дээр шинэчлэгддэг тул дарааллыг
+        # секундээр нь нэгтгэнэ: секунд бүрийн эцсийн оноогоор хоцрогдлыг тодорхойлно.
+        tm = d.groupby("elapsed", sort=True).margin.last() * sign
+        at_min = (tm == tm.min()).to_numpy()
+        arrive = at_min & ~np.r_[False, at_min[:-1]]  # хамгийн их хоцрогдолд ХҮРСЭН секундүүд
+        t0_sec = int(tm.index[np.flatnonzero(arrive)[-1]])  # сүүлд хүрсэн секунд = эргэлтийн эхлэл
+        t0 = d[d.elapsed == t0_sec].iloc[-1]
+        win, pre = d[d.elapsed > t0_sec], d[d.elapsed <= t0_sec]
+        lead_t = tm[(tm.index > t0_sec) & (tm > 0)]
+        # гарааны тоглогчид: 1-р үеийн 0 секундын солилтоос
+        start = d[(d.period == d.period.min()) & (d.elapsed == 0) & (d.type == "sub") & (d.side == w)]
+        starters: set = set()
+        for pid, text in zip(start.player_id, start.text.astype(str)):
+            (starters.add if "in" in text else starters.discard)(pid)
+        ws, ls = _side_stats(win, w), _side_stats(win, l)
+        pts_by = win[(win.side == w) & (win.points > 0)].groupby("player_id").points.sum().sort_values(ascending=False)
+        run = best = 0
+        for side, pts in zip(win.side, win.points):
+            if pts > 0:
+                run = run + pts if side == w else 0
+                best = max(best, run)
+        end = int(d.elapsed.max())
+        row = {"game_id": gid, "winner_side": w, "deficit": deficit, "final_margin": abs(final),
+               "t0_elapsed": int(t0.elapsed), "t0_period": int(t0.period),
+               "lead_elapsed": int(lead_t.index[0]) if len(lead_t) else np.nan,
+               "window_sec": end - int(t0.elapsed), "pre_sec": int(t0.elapsed), "run_max": int(best),
+               "top_pid": pts_by.index[0] if len(pts_by) else None, "top_pts": int(pts_by.iloc[0]) if len(pts_by) else 0,
+               "bench_share": float(pts_by[[p not in starters for p in pts_by.index]].sum() / max(ws["pts"], 1)),
+               "import_share": float(pts_by[[bool(imp.get(p, False)) for p in pts_by.index]].sum() / max(ws["pts"], 1))}
+        row.update({f"w_{k}": v for k, v in ws.items()})
+        row.update({f"l_{k}": v for k, v in ls.items()})
+        row.update({f"pre_w_{k}": v for k, v in _side_stats(pre, w).items()})
+        row.update({f"pre_l_{k}": v for k, v in _side_stats(pre, l).items()})
+        games.append(row)
+        players += [{"game_id": gid, "player_id": p, "pts": int(v), "starter": p in starters,
+                     "is_import": bool(imp.get(p, False))} for p, v in pts_by.items()]
+    return pd.DataFrame(games), pd.DataFrame(players, columns=["game_id", "player_id", "pts", "starter", "is_import"])
+
+
+CB_FACTORS = [  # (түлхүүр, шошго, ялагч давуу гэх нөхцөл цонхонд, бүх тоглолтын суурь нөхцөл team_games дээр)
+    ("efg", "Шидэлтийн оновч өндөр"), ("tov", "Бөмбөг алдалт бага"), ("fta", "Торгууль олон шидсэн"),
+    ("tpm", "3 оноо олон оносон"), ("stl", "Таслалт олон"), ("oreb", "Довтолгооны самбар олон"),
+]
+
+
+def _wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    if n == 0:
+        return np.nan, np.nan
+    p = k / n
+    c = (p + z * z / (2 * n)) / (1 + z * z / n)
+    h = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return float(c - h), float(c + h)
+
+
+def comeback_factors(g: pd.DataFrame, team_games: pd.DataFrame) -> pd.DataFrame:
+    """Эргэлтийн цонхонд ялагч хэдэн хувийн тоглолтод тухайн үзүүлэлтээр давуу байсан (95% Wilson хүрээ), мөн суурь
+    болгон бүх тоглолтын ялагч бүтэн тоглолтын турш хэдэн хувьд давуу байсныг харьцуулна (цонх ≠ бүтэн тоглолт)."""
+    def efg(p):
+        return (g[f"{p}_2pm"] + 1.5 * g[f"{p}_3pm"]) / (g[f"{p}_2pa"] + g[f"{p}_3pa"]).clip(lower=1)
+    win = {"efg": efg("w") > efg("l"),
+           "tov": g.w_tov / g.w_poss.clip(lower=1) < g.l_tov / g.l_poss.clip(lower=1),
+           "fta": g.w_fta > g.l_fta, "tpm": g.w_3pm > g.l_3pm, "stl": g.w_stl > g.l_stl, "oreb": g.w_oreb > g.l_oreb}
+    w = team_games[team_games.win == 1].set_index("game_id")
+    l = team_games[team_games.win == 0].set_index("game_id")
+    ix = w.index.intersection(l.index)
+    w, l = w.loc[ix], l.loc[ix]
+    base = {"efg": w.efg > l.efg, "tov": w.tov_pct < l.tov_pct, "fta": w.FTA > l.FTA, "tpm": w.TPM > l.TPM,
+            "stl": w.STL > l.STL, "oreb": w.OREB > l.OREB}
+    rows = []
+    for key, label in CB_FACTORS:
+        k, n = int(win[key].sum()), len(g)
+        lo, hi = _wilson(k, n)
+        rows.append({"factor": key, "label": label, "share": k / n if n else np.nan, "lo": lo, "hi": hi, "n": n,
+                     "base_share": float(base[key].mean()), "base_n": len(ix)})
+    return pd.DataFrame(rows)
