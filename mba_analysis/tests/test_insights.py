@@ -137,3 +137,57 @@ def test_plus_minus_matches_box_score_minutes_and_team_margin():
     assert not s[["player_id", "season"]].duplicated().any()
     assert ((s.pm40_lo <= s.pm40) & (s.pm40 <= s.pm40_hi)).all()
     assert s.games.min() >= 1 and (s.minutes > 0).all()
+
+
+def _comeback_toy():
+    """Гэрийн баг 12 оноогоор хоцорсны дараа 17–2 гүйлтээр ялна (бүх тоо гараар тооцоологдсон)."""
+    ev = [_ev(7, 0, 1, 0, "start")]
+    ev += [_ev(7, 1 + i, 1, 0, "sub", "home", f"h{i}", "substitution in") for i in range(1, 6)]
+    ev += [_ev(7, 6 + i, 1, 0, "sub", "away", f"a{i}", "substitution in") for i in range(1, 6)]
+    seq = iter(range(20, 100))
+    add = lambda *a, **k: ev.append(_ev(7, next(seq), *a, **k))
+    add(1, 100, "3pt", "away", "a1", made=True, points=3, margin=-3)
+    add(1, 300, "3pt", "away", "a1", made=True, points=3, margin=-6)
+    add(1, 500, "3pt", "away", "a2", made=True, points=3, margin=-9)
+    add(1, 600, "3pt", "away", "a2", made=True, points=3, margin=-12)   # хамгийн их хоцрогдол → эргэлт эндээс
+    add(1, 650, "sub", "home", "h6", "substitution in", margin=-12)
+    add(1, 650, "sub", "home", "h5", "substitution out", margin=-12)
+    add(1, 700, "tov", "away", "a3", "turnover — bad pass", margin=-12)
+    add(1, 700, "stl", "home", "h1", "steal", margin=-12)
+    add(1, 760, "3pt", "home", "h6", made=True, points=3, margin=-9)
+    add(1, 800, "2pt", "away", "a1", made=False, margin=-9)
+    add(1, 805, "reb", "home", "h2", "offensive rebound", margin=-9)
+    add(1, 810, "2pt", "home", "h2", made=True, points=2, margin=-7)
+    add(2, 900, "2pt", "away", "a1", made=True, points=2, margin=-9)
+    add(2, 1000, "ft", "home", "h1", made=True, points=1, margin=-8)
+    add(2, 1000, "ft", "home", "h1", made=True, points=1, margin=-7)
+    add(2, 1100, "3pt", "home", "h6", made=True, points=3, margin=-4)
+    add(2, 1200, "3pt", "home", "h6", made=True, points=3, margin=-1)
+    add(3, 1300, "2pt", "home", "h3", made=True, points=2, margin=1)
+    add(3, 1400, "2pt", "home", "h3", made=True, points=2, margin=3)
+    add(4, 2400, "end", margin=3)
+    return pd.DataFrame(ev)
+
+
+def test_comeback_anatomy_toy_game_exact():
+    g, pl = I.comeback_anatomy(_comeback_toy(), {"h6": True}, min_deficit=10)
+    r = g.iloc[0]
+    assert (r.winner_side, r.deficit, r.t0_elapsed, r.t0_period, r.lead_elapsed) == ("home", 12, 600, 1, 1300)
+    assert (r.w_pts, r.l_pts) == (17, 2) and r.w_pts - r.l_pts == 12 + 3  # хоцрогдол + эцсийн зөрүү
+    assert (r.w_3pm, r.w_3pa, r.w_2pm, r.w_2pa, r.w_ftm, r.w_fta) == (3, 3, 3, 3, 2, 2)
+    assert (r.l_tov, r.w_stl, r.w_oreb, r.l_2pa) == (1, 1, 1, 2)
+    assert r.run_max == 12  # чөлөөт шидэлтээс эхлэн 2+3+3+2+2 = 12 хариугүй оноо
+    assert r.top_pid == "h6" and r.top_pts == 9
+    assert r.bench_share == pytest.approx(9 / 17) and r.import_share == pytest.approx(9 / 17)
+    assert dict(zip(pl.player_id, pl.pts)) == {"h6": 9, "h3": 4, "h1": 2, "h2": 2}
+    assert I.comeback_anatomy(_comeback_toy(), {}, min_deficit=13)[0].empty  # 12 < 13 → оруулахгүй
+
+
+def test_comeback_anatomy_real_data_consistent():
+    """Бодит дата: эргэлтийн цонхны онооны зөрүү = хоцрогдол + эцсийн зөрүү; тоглогчдын оноо = ялагчийн цонхны оноо."""
+    pbp = pd.read_csv(P / "pbp.csv.gz")
+    g, pl = I.comeback_anatomy(pbp, {}, min_deficit=10, max_deficit=23)
+    assert len(g) >= 30 and g.deficit.between(10, 23).all()
+    assert ((g.w_pts - g.l_pts) == g.deficit + g.final_margin).all()
+    assert (pl.groupby("game_id").pts.sum().reindex(g.game_id).to_numpy() == g.w_pts.to_numpy()).all()
+    assert (g.t0_elapsed < g.lead_elapsed).all()

@@ -1,9 +1,10 @@
+import pandas as pd
 import streamlit as st
 
 import coach
 from data_access import current_filters, load, team_logos
 from src.insights import stability_pairs
-from plots import (px_assisted, px_comebacks, px_distance, px_imports_on_court, px_lead_safety, px_off_def, px_stability,
+from plots import (cb_flip_table, px_assisted, px_cb_factors, px_cb_flip, px_cb_heroes, px_cb_timing, px_comebacks, px_distance, px_imports_on_court, px_lead_safety, px_off_def, px_stability,
                    px_stability_pairs, px_usage)
 from ui import chart_note, coach as coach_box, findings, page_header, scoreboard, section, show_chart
 
@@ -17,6 +18,7 @@ page_header("Олдворууд",
 imports = load("ins_imports")
 lead = load("ins_lead")
 cb = load("ins_comebacks")
+cbg = load("ins_cb_games")
 dist = load("ins_distance")
 assisted = load("ins_assisted")
 ratings = load("ins_ratings")
@@ -52,6 +54,7 @@ def game_box(gid: int) -> None:
     scoreboard(g.home_team, g.away_team, int(g.home_pts), int(g.away_pts), team_logos(),
                f"{g.date} · ялагч хамгийн ихдээ {int(g.deficit)} оноогоор хоцорч байсан"
                + (" · хагаст хоцорч байсан" if g.trailed_at_half else ""))
+    anatomy_card(gid)
     pg = load("player_games")
     pg = pg[(pg.game_id == gid) & ~pg.dnp.astype(bool)]
     if pg.empty:
@@ -67,6 +70,29 @@ def game_box(gid: int) -> None:
             st.markdown(f"**{team}** — {int(pts)} оноо")
             st.dataframe(t[list(BOX_COLS)].rename(columns=BOX_COLS), hide_index=True, width="stretch",
                          column_config={"Минут": st.column_config.NumberColumn(format="%.0f")})
+
+
+def anatomy_card(gid: int) -> None:
+    """10–23 оноогоор хоцорч байгаад ялсан тоглолтын эргэлтийн задаргаа: хэзээ, ямар гүйлтээр, юу нь өөрчлөгдсөн."""
+    r = cbg[cbg.game_id == gid]
+    if r.empty:
+        return
+    r = r.iloc[0]
+    mm, ss = divmod(int(r.t0_elapsed) - 600 * (int(r.t0_period) - 1) if r.t0_period <= 4 else 0, 60)
+    def efg(p):
+        return (r[f"{p}_2pm"] + 1.5 * r[f"{p}_3pm"]) / max(r[f"{p}_2pa"] + r[f"{p}_3pa"], 1)
+    rows = [("Оноо", r.w_pts, r.l_pts, "{:.0f}"), ("Шидэлтийн оновч", efg("w"), efg("l"), "{:.0%}"),
+            ("3 оноо (оносон/шидсэн)", f"{r.w_3pm}/{r.w_3pa}", f"{r.l_3pm}/{r.l_3pa}", "{}"),
+            ("Торгууль (оносон/шидсэн)", f"{r.w_ftm}/{r.w_fta}", f"{r.l_ftm}/{r.l_fta}", "{}"),
+            ("Бөмбөг алдалт", r.w_tov, r.l_tov, "{:.0f}"), ("Таслалт", r.w_stl, r.l_stl, "{:.0f}"),
+            ("Довтолгооны самбар", r.w_oreb, r.l_oreb, "{:.0f}")]
+    st.markdown(f"**Эргэлтийн задаргаа** — {int(r.t0_period)}-р үеийн {mm}:{ss:02d}-д {r.deficit} оноогоор хоцорсон "
+                f"мөчөөс тоглолтын төгсгөл хүртэл ({r.window_sec / 60:.0f} минут). Хамгийн урт хариугүй гүйлт "
+                f"**{r.run_max}–0**; эргэлтэд хамгийн их оноо авсан нь **{r.top_name}** ({r.top_pts} оноо); "
+                f"гадаад тоглогчдын хувь {r.import_share:.0%}, сэлгээний тоглогчдын хувь {r.bench_share:.0%}.")
+    st.dataframe(pd.DataFrame({"Үзүүлэлт (эргэлтийн үед)": [x[0] for x in rows],
+                               r.winner: [x[3].format(x[1]) for x in rows], r.loser: [x[3].format(x[2]) for x in rows]}),
+                 hide_index=True, width="stretch")
 
 
 @st.fragment
@@ -129,6 +155,41 @@ with tab_game:
             "статистик нь доор гарна.")
     comeback_drilldown()
     coach_box(coach.comebacks(cb))
+
+    section(f"Эргэлтийг юу авчирдаг вэ? ({cbg.deficit.min()}–{cbg.deficit.max()} оноогоор хоцорч байгаад ялсан {len(cbg)} тоглолт)",
+            "Эргэлтийн цонх = ялагч хамгийн их хоцрогдолдоо сүүлд хүрсэн мөчөөс тоглолтын төгсгөл хүртэл. Тэр хугацааны "
+            "хоёр багийн үзүүлэлтийг тоглолтын явцын бичлэгээс тоолсон.")
+    show_chart(px_cb_flip(cbg), width="stretch")
+    chart_note("Хоосон тойрог = эргэлтийн өмнөх, дүүрэн = эргэлтийн үеийн үзүүлэлт (бүх тоглолтын нийлбэрээр); ногоон = "
+               "ялагч, саарал = ялагдагч. Шугамын урт = өөрчлөлтийн хэмжээ.",
+               f"MBA тоглолтын явцын бичлэг, {len(cbg)} тоглолт.", kind="Гантель график (dumbbell), 4 хэсэгтэй",
+               files=["pbp", "games"])
+    coach_box(coach.cb_flip(cb_flip_table(cbg)))
+    left, right = st.columns(2, gap="large")
+    with left:
+        cbf = load("ins_cb_factors")
+        show_chart(px_cb_factors(cbf, f.show_ci), width="stretch")
+        chart_note("Багана = эргэлтийн цонхонд ялагч тухайн үзүүлэлтээр өрсөлдөгчөөсөө давуу байсан тоглолтын хувь, зураас = "
+                   "95% хүрээ; хар ромб = бүх ялалтын суурь (бүтэн тоглолтын хайрцаг оноогоор). Багана ромбоос их байх тусам "
+                   "тэр хүчин зүйл эргэлтэд онцгой.",
+                   f"тоглолтын явцын бичлэг ({len(cbg)} эргэлт) ба хайрцаг оноо ({int(cbf.base_n.iloc[0])} тоглолт). "
+                   "Цонх ба бүтэн тоглолт ижил хугацаа биш тул суурийг чиглэл төдийд харьцуулна.",
+                   kind="Хэвтээ багана график, 95% хүрээтэй + суурь цэг", files=["pbp", "team_games"])
+        coach_box(coach.cb_factors(cbf))
+    with right:
+        show_chart(px_cb_timing(cbg), width="stretch")
+        chart_note("Цэг бүр 1 эргэлт: хэвтээ = эргэлт эхэлсэн минут, босоо = хоцорсон оноо, том тойрог = эргэлтийн доторх "
+                   "хамгийн урт хариугүй гүйлт. Хулганаа аваачвал тоглолт ба гол тоглогчийг харуулна.",
+                   f"MBA тоглолтын явцын бичлэг, {len(cbg)} тоглолт.", kind="Тойргон цэгэн график (bubble chart)",
+                   files=["pbp", "games"])
+        coach_box(coach.cb_timing(cbg))
+    cbp = load("ins_cb_players")
+    show_chart(px_cb_heroes(cbp), width="stretch")
+    pgs = load("player_games")
+    lis = float(pgs[pgs.is_import.astype(bool)].PTS.sum() / pgs.PTS.sum())
+    chart_note("Багана = эргэлтийн цонхонд авсан нийт оноо (бүх эргэлтээр), улаан-улбар = гадаад, цэнхэр = дотоод тоглогч.",
+               f"MBA тоглолтын явцын бичлэг, {len(cbg)} тоглолт.", kind="Хэвтээ багана график", files=["pbp", "player_games"])
+    coach_box(coach.cb_heroes(cbg, cbp, lis))
 
 with tab_shot:
     section("Хэр холоос шидэх нь ашигтай вэ?")

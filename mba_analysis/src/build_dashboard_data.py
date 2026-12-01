@@ -105,6 +105,7 @@ def _pbp_tables(p: Path, r: Path, games: pd.DataFrame, pg: pd.DataFrame, metrics
     insight = {
         "ins_imports": ioc.assign(coverage=I.lineup_coverage(stints)),
         "ins_lead": I.lead_safety(pbp, games),
+        **_comeback_tables(I, pbp, imp, pg, games, names, pd.read_csv(p / "team_games.csv")),
         "ins_comebacks": I.comebacks(pbp).merge(games[["game_id", "season", "date", "home_team", "away_team", "home_pts",
                                                        "away_pts"]], on="game_id"),
         "ins_distance": I.distance_curve(pd.read_csv(p / "shots.csv")),
@@ -151,6 +152,21 @@ def _team_meta(p: Path) -> pd.DataFrame:
     else:
         meta = meta.assign(logo_url=None, team_url=None)
     return meta
+
+
+def _comeback_tables(I, pbp, imp, pg, games, names, team_games) -> dict:
+    """10–23 оноогоор хоцорч байгаад ялсан тоглолтын эргэлтийн задаргаа (тоглолт, тоглогч, хүчин зүйл)."""
+    g, pl = I.comeback_anatomy(pbp, imp, min_deficit=10, max_deficit=23)
+    info = games[["game_id", "season", "date", "home_team", "away_team", "home_pts", "away_pts"]]
+    g = g.merge(info, on="game_id").assign(
+        winner=lambda d: np.where(d.winner_side == "home", d.home_team, d.away_team),
+        loser=lambda d: np.where(d.winner_side == "home", d.away_team, d.home_team),
+        top_name=lambda d: d.top_pid.map(names))
+    team = pg.drop_duplicates(["game_id", "player_id"]).set_index(["game_id", "player_id"]).team
+    pl = pl.assign(player_name=pl.player_id.map(names),
+                   team=[team.get((gm, p)) for gm, p in zip(pl.game_id, pl.player_id)])
+    return {"ins_cb_games": g, "ins_cb_players": pl,
+            "ins_cb_factors": I.comeback_factors(g, team_games)}
 
 
 def build(processed_dir: Path, reports_dir: Path, out_dir: Path, n_boot: int = 2000) -> dict[str, int]:
