@@ -199,3 +199,20 @@ def test_ml_similar_players_ranked_one_to_five():
     t = next(d.value for d in at.dataframe if "Эрэмбэ" in d.value.columns)
     assert list(t["Эрэмбэ"]) == [1, 2, 3, 4, 5]
     assert t["Ялгаа (бага = төстэй)"].is_monotonic_increasing
+
+
+def test_player_shot_map_shows_every_located_shot():
+    """Цөөн шидэлттэй тоглогчийн газрын зураг шидэлт бүрийг зурж, баруун талын бүсийн баганатай тоо нь таарна
+    (өмнө нь 3-аас цөөн шидэлттэй 1×1 м нүдийг нууснаар 66 шидэлтээс 27 л харагдаж, 3 оноо бүгд алга болж байсан)."""
+    import pandas as pd
+    sys.path.insert(0, str(DASH))
+    from plots import px_shot_map, shot_map_mode
+    shots = pd.read_parquet(DASH / "data" / "shots.parquet")
+    ok = shots[shots.location_ok & (shots.season == "2025-2026")]
+    name = ok.player_name.value_counts().loc[lambda v: v.between(40, 120)].index[0]
+    p = shots[(shots.season == "2025-2026") & (shots.player_name == name)]
+    assert shot_map_mode(p) == "dots"
+    fig = px_shot_map(p, 1.0, "t")
+    drawn = sum(len(t.x) for t in fig.data if t.name and ("Оносон" in t.name or "Алдсан" in t.name))
+    assert drawn == int((p.location_ok & (p.court_x <= 10.5)).sum())
+    assert shot_map_mode(ok) == "grid"  # бүх лиг: нүдээр нэгтгэнэ

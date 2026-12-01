@@ -4,7 +4,7 @@ import streamlit as st
 
 import coach
 from data_access import current_filters, load, team_logos
-from plots import px_assist_network, px_game_flow, px_inplay_accuracy, px_shot_map, px_zone_bars
+from plots import px_assist_network, px_game_flow, px_inplay_accuracy, px_shot_map, px_zone_bars, shot_map_mode
 from src.inplay import REG_SEC, finalize, win_prob
 from src.pbp import ZONES
 from ui import chart_note, coach as coach_box, findings, page_header, scoreboard, section, show_chart
@@ -69,11 +69,16 @@ def shot_section():
         show_chart(px_shot_map(s, league_pps, f"{who}: шидэлтийн газрын зураг"), width="stretch")
     with right:
         show_chart(px_zone_bars(zone_summary(s), league_pps), width="stretch")
-    chart_note("Дөрвөлжин бүр 1 × 1 м талбай: том = олон шидэлт, улаан = шидэлт бүрт лигийн дунджаас их оноо, цэнхэр = бага. "
-               "Сагс доод талд. Баруун талд нь 5 бүсээр нэгтгэсэн.",
+    dots = shot_map_mode(s) == "dots"
+    chart_note(("Цэг бүр 1 шидэлт: ногоон тойрог = оносон, улаан-улбар загалмай = алдсан. Шидэлт цөөн тул нүдээр нэгтгэлгүй "
+                "бүгдийг зурсан. " if dots else
+                "Дөрвөлжин бүр 1 × 1 м талбай: том = олон шидэлт, улаан = шидэлт бүрт лигийн дунджаас их оноо, цэнхэр = бага; "
+                "3-аас цөөн шидэлттэй нүдийг харуулаагүй. ")
+               + "Сагс доод талд. Баруун талд нь 5 бүсээр нэгтгэсэн.",
                f"MBA тоглолтын хуудасны шидэлтийн байршил, {season_txt}, {int(s.location_ok.sum()):,} шидэлт "
                f"(байршил бүртгэгдээгүй эсвэл 2/3 онооны шошготой зөрсөн {1 - s.location_ok.mean():.0%}-ийг хассан).",
-               kind="Шидэлтийн газрын зураг (талбай дээрх 1×1 м торон цэгэн зураг) + хэвтээ багана график", files=["shots"])
+               kind=("Шидэлтийн газрын зураг (шидэлт бүрээр)" if dots else "Шидэлтийн газрын зураг (талбай дээрх 1×1 м торон цэгэн зураг)")
+               + " + хэвтээ багана график", files=["shots"])
     coach_box(coach.shot_zones(zone_summary(s), s, league_pps, who))
 
 
