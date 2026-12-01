@@ -216,3 +216,15 @@ def test_player_shot_map_shows_every_located_shot():
     drawn = sum(len(t.x) for t in fig.data if t.name and ("Оносон" in t.name or "Алдсан" in t.name))
     assert drawn == int((p.location_ok & (p.court_x <= 10.5)).sum())
     assert shot_map_mode(ok) == "grid"  # бүх лиг: нүдээр нэгтгэнэ
+
+
+def test_comeback_bucket_lists_its_games():
+    """Эргэлтийн баганаас (эсвэл цэснээс) оноо сонгоход тэр хэмжээгээр хоцорч байгаад ялсан тоглолтууд жагсана."""
+    import pandas as pd
+    cb = pd.read_parquet(DASH / "data" / "ins_comebacks.parquet")
+    d = int(cb.deficit.value_counts().idxmax())
+    at = run("views/insights.py")
+    at.selectbox(key="cb_deficit").set_value(d).run()
+    assert not at.exception, [e.value for e in at.exception]
+    text = " ".join(m.value for m in at.markdown)
+    assert f"{(cb.deficit == d).sum()} тоглолт" in text

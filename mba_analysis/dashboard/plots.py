@@ -535,7 +535,9 @@ def px_comebacks(df: pd.DataFrame) -> go.Figure:
     xs = np.arange(0, c.index.max() + 1)
     ys = c.reindex(xs, fill_value=0)
     fig = go.Figure(go.Bar(x=xs, y=ys, marker_color=[B_COLOR if x >= 10 else NEUTRAL for x in xs],
-                           hovertemplate="%{x} оноогоор хоцорч байгаад ялсан: %{y} тоглолт<extra></extra>"))
+                           hovertemplate="%{x} оноогоор хоцорч байгаад ялсан: %{y} тоглолт<br>"
+                                         "<i>Дарж тоглолтуудыг харна</i><extra></extra>"))
+    fig.update_layout(clickmode="event+select", dragmode="select")
     share = (df.deficit >= 10).mean()
     fig.add_annotation(x=12, y=ys.max() * 0.8, showarrow=False, font=dict(color=B_COLOR, size=14),
                        text=f"10+ оноогоор хоцорч<br>байгаад ялсан: {share:.0%}")

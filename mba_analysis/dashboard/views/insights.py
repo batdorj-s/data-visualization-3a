@@ -5,7 +5,7 @@ from data_access import current_filters, load, team_logos
 from src.insights import stability_pairs
 from plots import (px_assisted, px_comebacks, px_distance, px_imports_on_court, px_lead_safety, px_off_def, px_stability,
                    px_stability_pairs, px_usage)
-from ui import chart_note, coach as coach_box, findings, page_header, section, show_chart
+from ui import chart_note, coach as coach_box, findings, page_header, scoreboard, section, show_chart
 
 f = current_filters()
 season_txt = f.season.replace("-20", "–")
@@ -37,6 +37,83 @@ findings([
     f"харин оновч хадгалагддаггүй ({eff.r.mean():.2f}).",
 ])
 
+BOX_COLS = {"name": "Тоглогч", "MIN": "Минут", "PTS": "Оноо", "REB": "Самбар", "AST": "Дамж.", "STL": "Таслалт",
+            "BLK": "Хаалт", "TOV": "Алдалт", "FG": "Шидэлт", "3P": "3 оноо", "FT": "Торгууль"}
+
+
+def _game_label(r) -> str:
+    winner = r.home_team if r.home_pts > r.away_pts else r.away_team
+    return f"{r.home_team} {r.home_pts}–{r.away_pts} {r.away_team} · {winner} {r.deficit} оноогоор хоцорч байгаад ялсан"
+
+
+def game_box(gid: int) -> None:
+    """Сонгосон тоглолтын онооны самбар ба хоёр багийн тоглогчдын хайрцаг оноо."""
+    g = cb.set_index("game_id").loc[gid]
+    scoreboard(g.home_team, g.away_team, int(g.home_pts), int(g.away_pts), team_logos(),
+               f"{g.date} · ялагч хамгийн ихдээ {int(g.deficit)} оноогоор хоцорч байсан"
+               + (" · хагаст хоцорч байсан" if g.trailed_at_half else ""))
+    pg = load("player_games")
+    pg = pg[(pg.game_id == gid) & ~pg.dnp.astype(bool)]
+    if pg.empty:
+        st.info("Энэ тоглолтын тоглогчийн статистик алга.")
+        return
+    pg = pg.assign(FG=pg.FGM.astype(int).astype(str) + "/" + pg.FGA.astype(int).astype(str),
+                   **{"3P": pg.TPM.astype(int).astype(str) + "/" + pg.TPA.astype(int).astype(str),
+                      "FT": pg.FTM.astype(int).astype(str) + "/" + pg.FTA.astype(int).astype(str)})
+    cols = st.columns(2, gap="large")
+    for col, team, pts in ((cols[0], g.home_team, g.home_pts), (cols[1], g.away_team, g.away_pts)):
+        t = pg[pg.team == team].sort_values("PTS", ascending=False)
+        with col:
+            st.markdown(f"**{team}** — {int(pts)} оноо")
+            st.dataframe(t[list(BOX_COLS)].rename(columns=BOX_COLS), hide_index=True, width="stretch",
+                         column_config={"Минут": st.column_config.NumberColumn(format="%.0f")})
+
+
+@st.fragment
+def comeback_drilldown() -> None:
+    left, right = st.columns([3, 2], gap="large")
+    with left:
+        ev = show_chart(px_comebacks(cb), on_select="rerun", selection_mode="points", key="cb_chart")
+        chart_note("Багана = ялагч баг тоглолтын явцад хамгийн ихдээ тухайн хэмжээгээр хоцорч байсан тоглолтын тоо. "
+                   "0 = хэзээ ч хоцроогүй. Улаан-улбар = 10 ба түүнээс олон оноо. Багана дээр дарж тоглолтуудыг жагсааж, "
+                   "жагсаалтаас тоглолт сонгоход хоёр багийн тоглогчдын статистик гарна; дахин дарвал сонголт цуцлагдана.",
+                   f"MBA тоглолтын явцын бичлэг, {len(cb)} тоглолт; ялагч багуудын {cb.trailed_at_half.mean():.0%} нь хагаст хоцорч байсан. "
+                   "Тоглогчийн статистик — MBA хайрцаг оноо.",
+                   kind="Багана график (histogram) + хүснэгт, дарж задлах", files=["pbp", "games", "player_games"])
+    pts = ev.selection.points if ev and ev.selection else []
+    with right:
+        # Баганан дээр дарах эсвэл энд сонгох — хоёулаа ажиллана (график дээр дарах нь зарим төхөөрөмжид бүртгэгдэхгүй байж болно)
+        values = [int(v) for v in sorted(cb.deficit.unique())]
+        clicked = int(pts[0]["x"]) if pts else None
+        if clicked != st.session_state.get("_cb_clicked"):  # шинэ дарсан багана цэсийг дагуулна
+            st.session_state["_cb_clicked"] = clicked
+            st.session_state["cb_deficit"] = clicked if clicked in values else None
+        deficit = st.selectbox("Хоцорсон оноогоор шүүх", [None, *values], key="cb_deficit",
+                               format_func=lambda v: "Хамгийн том 5 эргэлт" if v is None else
+                               f"{v} оноогоор хоцорч байгаад ялсан")
+        if deficit is None:
+            st.markdown("**Хамгийн том 5 эргэлт**")
+            games = cb.sort_values("deficit", ascending=False).head(5)
+        else:
+            games = cb[cb.deficit == deficit].sort_values("date", ascending=False)
+            st.markdown(f"**{deficit} оноогоор хоцорч байгаад ялсан {len(games)} тоглолт**"
+                        if deficit else f"**Ялагч нь хэзээ ч хоцроогүй {len(games)} тоглолт**")
+        if games.empty:
+            st.info("Энэ баганад тоглолт алга.")
+            return
+        show = games.assign(Тоглолт=games.home_team + " " + games.home_pts.astype(str) + "–" + games.away_pts.astype(str)
+                            + " " + games.away_team)[["date", "Тоглолт", "deficit"]]
+        sel = st.dataframe(show.rename(columns={"date": "Огноо", "deficit": "Хоцорсон оноо"}), hide_index=True,
+                           width="stretch", on_select="rerun", selection_mode="single-row",
+                           key=f"cb_games::{deficit}", height=min(38 + 35 * len(show), 320))
+        rows = sel.selection.rows if sel and sel.selection else []
+        st.caption("Баганан дээр дарж эсвэл дээрх цэснээс сонгоод, мөр сонговол тоглолтын статистик доор гарна.")
+    if rows:
+        gid = int(games.iloc[rows[0]].game_id)
+        st.markdown(f"#### {_game_label(games.iloc[rows[0]])}")
+        game_box(gid)
+
+
 tab_game, tab_shot, tab_team, tab_import = st.tabs(["Тоглолтын явц", "Шидэлт ба дамжуулалт", "Баг ба тоглогч",
                                                     "Гадаад тоглогч"])
 
@@ -48,20 +125,9 @@ with tab_game:
                "MBA тоглолтын явцын бичлэг, 2025–26 ба 2026–27 улирлын 252 тоглолт.",
                kind="Шугаман график, цэгтэй (line chart)", files=["pbp", "games"])
     coach_box(coach.lead_safety(lead))
-    section("Хоцорч байгаад ялах нь хэр их тохиолддог вэ?")
-    left, right = st.columns([3, 2], gap="large")
-    with left:
-        show_chart(px_comebacks(cb), width="stretch")
-    with right:
-        st.markdown("**Хамгийн том 5 эргэлт**")
-        top = cb.sort_values("deficit", ascending=False).head(5)
-        st.dataframe(top.assign(Тоглолт=top.home_team + " " + top.home_pts.astype(str) + "–" + top.away_pts.astype(str)
-                                + " " + top.away_team)[["date", "Тоглолт", "deficit"]]
-                     .rename(columns={"date": "Огноо", "deficit": "Хоцорсон оноо"}), hide_index=True, width="stretch")
-    chart_note("Багана = ялагч баг тоглолтын явцад хамгийн ихдээ тухайн хэмжээгээр хоцорч байсан тоглолтын тоо. "
-               "0 = хэзээ ч хоцроогүй. Улаан-улбар = 10 ба түүнээс олон оноо.",
-               f"MBA тоглолтын явцын бичлэг, {len(cb)} тоглолт; ялагч багуудын {cb.trailed_at_half.mean():.0%} нь хагаст хоцорч байсан.",
-               kind="Багана график (histogram) + хүснэгт", files=["pbp", "games"])
+    section("Хоцорч байгаад ялах нь хэр их тохиолддог вэ?", "Баганан дээр дарвал тухайн тоглолтууд, тоглолтоо сонговол "
+            "статистик нь доор гарна.")
+    comeback_drilldown()
     coach_box(coach.comebacks(cb))
 
 with tab_shot:
