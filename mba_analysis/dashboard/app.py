@@ -8,6 +8,10 @@ for p in (HERE, HERE.parent):
 
 import streamlit as st  # noqa: E402
 
+from hot_reload import reload_stale  # noqa: E402
+
+reload_stale(HERE.parent)  # deploy-ийн дараа хуучин plots/ui/src модулийг шинэчилнэ (ImportError-оос сэргийлнэ)
+
 from data_access import filters_state, filters_toolbar, keep_filter_state, snapshot  # noqa: E402
 from ui import error_state, filter_summary, footer, inject_css  # noqa: E402
 
@@ -31,6 +35,7 @@ pages = {
         st.Page("views/about.py", title="Тухай", icon=":material/info:"),
     ],
 }
+reload_stale(HERE.parent)  # анх импортлосон модулиудын хугацааг тэмдэглэнэ
 nav = st.navigation(pages)
 keep_filter_state()
 section = next(sec for sec, ps in pages.items() if any(p.url_path == nav.url_path for p in ps))
