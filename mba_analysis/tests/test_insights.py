@@ -191,3 +191,38 @@ def test_comeback_anatomy_real_data_consistent():
     assert ((g.w_pts - g.l_pts) == g.deficit + g.final_margin).all()
     assert (pl.groupby("game_id").pts.sum().reindex(g.game_id).to_numpy() == g.w_pts.to_numpy()).all()
     assert (g.t0_elapsed < g.lead_elapsed).all()
+
+
+def test_turnover_and_steal_possessions_toy():
+    ev = [_ev(9, 0, 1, 0, "start"),
+          _ev(9, 1, 1, 10, "tov", "home", "h1", "turnover — bad pass"),
+          _ev(9, 2, 1, 10, "stl", "away", "a1", "steal"),
+          _ev(9, 3, 1, 14, "2pt", "away", "a1", made=True, points=2),      # таслалтаас 2 оноо
+          _ev(9, 4, 1, 14, "ft", "away", "a1", made=True, points=1),       # нэмэлт торгууль (ижил секунд)
+          _ev(9, 5, 1, 30, "2pt", "home", "h2", made=False),
+          _ev(9, 6, 1, 31, "reb", "away", "a2", "defensive rebound"),
+          _ev(9, 7, 1, 40, "3pt", "away", "a2", made=False),
+          _ev(9, 8, 1, 41, "reb", "home", "h3", "defensive rebound"),     # самбарын эзэмшил 0 оноо
+          _ev(9, 9, 1, 50, "tov", "home", "h3", "travelling"),
+          _ev(9, 10, 1, 60, "3pt", "away", "a3", made=True, points=3),
+          _ev(9, 11, 1, 70, "end")]
+    pbp = pd.DataFrame(ev).assign(team_key=lambda d: d.side)
+    t = I.turnover_table(pbp)
+    assert list(t.kind) == ["Буруу дамжуулалт", "Алхалт"] and list(t.live) == [True, False]
+    assert list(t.opp_pts) == [3, 3] and t.stealer_id.iloc[0] == "a1"
+    d = I.dreb_possessions(pbp).set_index("team_key").pts
+    assert d["away"] == 0 and d["home"] == 0
+
+
+def test_turnovers_and_steals_match_box_score():
+    """Бичлэгийн бөмбөг алдалт/таслалт хайрцаг оноотой ойролцоо таарна; таслалтын эзэмшил самбарынхаас үр ашигтай."""
+    pbp = pd.read_csv(P / "pbp.csv.gz")
+    tg = pd.read_csv(P / "team_games.csv")
+    t = I.turnover_table(pbp)
+    d = I.dreb_possessions(pbp)
+    assert abs(t.live.sum() / tg.STL.sum() - 1) < 0.03
+    assert abs(len(t) / tg.TOV.sum() - 1) < 0.05
+    assert t[t.live].opp_pts.mean() > d.pts.mean() + 0.15
+    oo = I.defense_on_off(pbp, pd.read_csv(P / "player_games.csv"))
+    ok = oo.dropna(subset=["diff_lo"])
+    assert (ok.diff_lo <= ok["diff"]).all() and (ok["diff"] <= ok.diff_hi).all()

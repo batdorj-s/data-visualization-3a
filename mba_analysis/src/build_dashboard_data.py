@@ -106,6 +106,7 @@ def _pbp_tables(p: Path, r: Path, games: pd.DataFrame, pg: pd.DataFrame, metrics
         "ins_imports": ioc.assign(coverage=I.lineup_coverage(stints)),
         "ins_lead": I.lead_safety(pbp, games),
         **_comeback_tables(I, pbp, imp, pg, games, names, pd.read_csv(p / "team_games.csv")),
+        **_defense_tables(I, pbp, pg, games, names),
         "ins_comebacks": I.comebacks(pbp).merge(games[["game_id", "season", "date", "home_team", "away_team", "home_pts",
                                                        "away_pts"]], on="game_id"),
         "ins_distance": I.distance_curve(pd.read_csv(p / "shots.csv")),
@@ -152,6 +153,26 @@ def _team_meta(p: Path) -> pd.DataFrame:
     else:
         meta = meta.assign(logo_url=None, team_url=None)
     return meta
+
+
+def _defense_tables(I, pbp, pg, games, names) -> dict:
+    """Бөмбөг алдалт/таслалтын эзэмшил, хамгаалалтын самбарын суурь, хамгаалалтын талбай дээр/сэлгээнд, тоглогчийн таслалт ба
+    бөмбөг алдалт (36 минутад)."""
+    season = games.set_index("game_id").season
+    team = pg.drop_duplicates(["game_id", "team_key"]).set_index(["game_id", "team_key"]).team
+    tov = I.turnover_table(pbp)
+    tov = tov.assign(season=tov.game_id.map(season), team=[team.get((g, k)) for g, k in zip(tov.game_id, tov.team_key)],
+                     player_name=tov.player_id.map(names), stealer_name=tov.stealer_id.map(names))
+    dreb = I.dreb_possessions(pbp)
+    dreb = dreb.assign(season=dreb.game_id.map(season), team=[team.get((g, k)) for g, k in zip(dreb.game_id, dreb.team_key)])
+    onoff = I.defense_on_off(pbp, pg).assign(player_name=lambda d: d.player_id.map(names))
+    played = pg[~pg.dnp.astype(bool)]
+    tot = (played.groupby(["player_id", "season"], as_index=False)
+           .agg(minutes=("MIN", "sum"), stl=("STL", "sum"), tov=("TOV", "sum"), team=("team", "last"),
+                is_import=("is_import", "max"), games=("game_id", "nunique")))
+    tot = tot.assign(stl36=tot.stl / tot.minutes.clip(lower=1) * 36, tov36=tot.tov / tot.minutes.clip(lower=1) * 36,
+                     player_name=tot.player_id.map(names))
+    return {"ins_tov": tov, "ins_dreb": dreb, "ins_def_onoff": onoff, "ins_stl_tov": tot}
 
 
 def _comeback_tables(I, pbp, imp, pg, games, names, team_games) -> dict:
