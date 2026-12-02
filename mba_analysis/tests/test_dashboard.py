@@ -228,3 +228,15 @@ def test_comeback_bucket_lists_its_games():
     assert not at.exception, [e.value for e in at.exception]
     text = " ".join(m.value for m in at.markdown)
     assert f"{(cb.deficit == d).sum()} тоглолт" in text
+
+
+def test_win_calculator_can_switch_to_donut():
+    at = run("views/ml.py")
+    assert any(c.label == "Дүрслэл" for c in at.get("button_group"))
+    at.session_state["wp_view"] = "Цагираг"
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    sys.path.insert(0, str(DASH))
+    from plots import px_win_pie
+    fig = px_win_pie(0.69, "A", "B", 0.59, 0.78)
+    assert list(fig.data[0].values) == pytest.approx([0.69, 0.31]) and "59%–78%" in fig.layout.annotations[0].text

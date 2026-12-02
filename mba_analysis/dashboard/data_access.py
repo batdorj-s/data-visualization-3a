@@ -119,8 +119,8 @@ def _count(label: str, n: int) -> str:
 def filters_toolbar(crumb: tuple[str, str]) -> Filters:
     """SaaS загварын дээд самбар: зүүн талд байршил (хэсэг / хуудас), баруун талд шүүлтүүрийн товчлуурууд (popover).
     Бүх шүүлтүүр бүх хуудсанд нэг дор үйлчилнэ; идэвхтэй шүүлтүүр товчлуур дээрээ тоогоор, доор нь чипээр харагдана."""
-    if "season" not in st.session_state:
-        st.session_state["season"] = DEFAULTS["season"]
+    for k in ("season", "min_gp", "show_ci"):  # анхдагчийг session_state-д тавьж, widget-д value= давхар өгөхгүй
+        st.session_state.setdefault(k, DEFAULTS[k])
     bar = st.container(horizontal=True, vertical_alignment="center", gap="small", key="mba_toolbar")
     with bar:
         st.html(f'<nav class="mba-crumb" aria-label="Байршил"><span>{crumb[0]}</span><span aria-hidden="true">/</span>'
@@ -146,9 +146,8 @@ def filters_toolbar(crumb: tuple[str, str]) -> Filters:
                            help="Гадаад = лигийн гадаад тоглогчийн квотоор тоглож буй тоглогч")
         with st.popover("Нарийвчлал", icon=":material/tune:", key="pop_more"):
             min_gp = st.slider("Хамгийн багадаа хэдэн тоглолт тоглосон", 1, 30, key="min_gp",
-                               value=st.session_state.get("min_gp", 5),
                                help="Цөөн тоглолттой тоглогчийн дундаж санамсаргүй их хэлбэлздэг тул анхдагчаар 5+")
-            show_ci = st.toggle("Магадлалтай хүрээг харуулах", key="show_ci", value=st.session_state.get("show_ci", True),
+            show_ci = st.toggle("Магадлалтай хүрээг харуулах", key="show_ci",
                                 help="Дата цөөн үед бодит утга хаана байж болохыг сүүдэр/шугамаар харуулна (95% магадлал)")
         with st.popover(st.session_state.get("highlight_team") or "Онцлох баг", icon=":material/star:", key="pop_hl"):
             highlight = st.selectbox("Онцлох баг", teams, key="highlight_team", index=None, placeholder="Сонгоогүй",
