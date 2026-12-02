@@ -373,3 +373,114 @@ def comeback_factors(g: pd.DataFrame, team_games: pd.DataFrame) -> pd.DataFrame:
         rows.append({"factor": key, "label": label, "share": k / n if n else np.nan, "lo": lo, "hi": hi, "n": n,
                      "base_share": float(base[key].mean()), "base_n": len(ix)})
     return pd.DataFrame(rows)
+
+
+# ---------- Хамгаалалт ба бөмбөг булаалт ----------
+TOV_KINDS = [("bad pass", "Буруу дамжуулалт"), ("ball handling", "Бөмбөг эзэмшил"), ("travel", "Алхалт"),
+             ("offensive foul", "Довтолгооны алдаа"), ("out of bounds", "Талбайгаас гаргасан"),
+             ("24-second", "24 секунд"), ("", "Бусад")]
+
+
+def _tov_kind(text: str) -> str:
+    t = str(text).lower()
+    return next(label for key, label in TOV_KINDS if key in t)
+
+
+def _possession_points(types, sides, texts, times, points, i: int, team: str, max_sec: int = 35) -> int:
+    """i-р үйл явдлын дараа `team` эзэмшсэн довтолгоонд авсан оноо. Довтолгоо дуусах: багийн бөмбөг алдалт, өрсөлдөгчийн
+    хамгаалалтын самбар эсвэл ямар нэг шидэлт, үе дуусах, эсвэл оносон шидэлт (тэр секундийн нэмэлт торгуулийг оруулна)."""
+    pts, scored_t, t0 = 0, None, times[i]
+    for j in range(i + 1, len(types)):
+        typ, side, t = types[j], sides[j], times[j]
+        if scored_t is not None and t != scored_t:
+            break
+        if typ in ("end", "start") or t - t0 > max_sec:
+            break
+        if side == team:
+            if typ == "tov":
+                break
+            if points[j] > 0:
+                pts += points[j]
+                if typ in ("2pt", "3pt"):
+                    scored_t = t
+        elif side in ("home", "away"):
+            if (typ == "reb" and "defensive" in str(texts[j])) or typ in ("2pt", "3pt", "ft"):
+                break
+    return pts
+
+
+def turnover_table(pbp: pd.DataFrame) -> pd.DataFrame:
+    """Бөмбөг алдалт бүр: хэн, ямар төрөл, таслуулсан эсэх (live), өрсөлдөгч тэр эзэмшлээс хэдэн оноо авсан (opp_pts)."""
+    rows = []
+    for gid, d in pbp.sort_values(["game_id", "seq"]).groupby("game_id", sort=False):
+        ty, si, tx, ti, po = (d[c].to_numpy() for c in ("type", "side", "text", "elapsed", "points"))
+        tk, pid = d.team_key.to_numpy(), d.player_id.to_numpy()
+        for i in np.flatnonzero(ty == "tov"):
+            if si[i] not in ("home", "away"):
+                continue
+            opp = "away" if si[i] == "home" else "home"
+            near = [j for j in range(max(0, i - 3), min(len(ty), i + 4)) if ty[j] == "stl" and si[j] == opp and ti[j] == ti[i]]
+            rows.append({"game_id": gid, "elapsed": int(ti[i]), "side": si[i], "team_key": tk[i], "player_id": pid[i],
+                         "kind": _tov_kind(tx[i]), "live": bool(near),
+                         "stealer_id": pid[near[0]] if near else None,
+                         "opp_pts": _possession_points(ty, si, tx, ti, po, max(near) if near else i, opp)})
+    return pd.DataFrame(rows)
+
+
+def dreb_possessions(pbp: pd.DataFrame) -> pd.DataFrame:
+    """Хамгаалалтын самбар бүрийн дараах эзэмшлийн оноо — таслалтыг харьцуулах суурь."""
+    rows = []
+    for gid, d in pbp.sort_values(["game_id", "seq"]).groupby("game_id", sort=False):
+        ty, si, tx, ti, po = (d[c].to_numpy() for c in ("type", "side", "text", "elapsed", "points"))
+        tk = d.team_key.to_numpy()
+        for i in np.flatnonzero((ty == "reb") & (np.char.find(tx.astype(str), "defensive") >= 0)):
+            if si[i] in ("home", "away"):
+                rows.append({"game_id": gid, "team_key": tk[i], "pts": _possession_points(ty, si, tx, ti, po, i, si[i])})
+    return pd.DataFrame(rows)
+
+
+def defense_on_off(pbp: pd.DataFrame, player_games: pd.DataFrame, min_off_sec: int = 600, n_boot: int = 1000,
+                   seed: int = SEED) -> pd.DataFrame:
+    """Тоглогч-улирал бүрт: талбай дээр байхад өрсөлдөгчийн 40 минутад авсан оноо (opp40_on), сэлгээнд байхад
+    (opp40_off), ялгаа (diff = on − off; сөрөг = тоглогч байхад баг бага оноо алдсан). Солилтын бичлэг бүрэн
+    тоглолтыг л (plus_minus_games-ийн valid) ашиглана."""
+    valid = plus_minus_games(pbp)
+    ok = set(map(tuple, valid[valid.valid][["game_id", "side"]].drop_duplicates().to_numpy()))
+    rows = []
+    for gid, d in pbp.sort_values(["game_id", "seq"]).groupby("game_id", sort=False):
+        on = {"home": set(), "away": set()}
+        pt = pp = ph = pa = None
+        for typ, text, side, pid, per, t, h, a in zip(d.type, d.text, d.side, d.player_id, d.period, d.elapsed, d.home, d.away):
+            if pt is not None and per == pp and t >= pt:
+                for s, opp_gain in (("home", a - pa), ("away", h - ph)):
+                    for p in on[s]:
+                        rows.append((gid, s, p, t - pt, opp_gain))
+            if typ == "sub" and isinstance(pid, str) and side in on:
+                (on[side].add if "in" in str(text) else on[side].discard)(pid)
+            pt, pp, ph, pa = t, per, h, a
+    pg = (pd.DataFrame(rows, columns=["game_id", "side", "player_id", "sec", "opp"])
+          .groupby(["game_id", "side", "player_id"], as_index=False).sum())
+    pg = pg[[(g, s) in ok for g, s in zip(pg.game_id, pg.side)]]
+    final = pbp.groupby("game_id").agg(h=("home", "last"), a=("away", "last"), game_sec=("elapsed", "max"))
+    pg = pg.merge(final, left_on="game_id", right_index=True)
+    pg["opp_total"] = np.where(pg.side == "home", pg.a, pg.h)
+    info = player_games[["game_id", "player_id", "season", "team", "is_import"]].drop_duplicates(["game_id", "player_id"])
+    pg = pg[pg.sec > 0].merge(info, on=["game_id", "player_id"], how="inner")
+    rng = np.random.default_rng(seed)
+    out = []
+    for (pid, season), g in pg.groupby(["player_id", "season"]):
+        sec = g.sec.to_numpy(float)
+        offs = (g.game_sec - g.sec).clip(lower=0).to_numpy(float)
+        opp_on, opp_off = g.opp.to_numpy(float), (g.opp_total - g.opp).to_numpy(float)
+        on40 = opp_on.sum() / sec.sum() * GAME_SEC
+        ok_off = offs.sum() >= min_off_sec
+        off40 = opp_off.sum() / offs.sum() * GAME_SEC if ok_off else np.nan
+        lo = hi = np.nan
+        if ok_off and len(g) >= 3:  # тоглолтоор дахин түүвэрлэж ялгааны 95% хүрээ
+            idx = rng.integers(0, len(g), (n_boot, len(g)))
+            boot = (opp_on[idx].sum(1) / sec[idx].sum(1) - opp_off[idx].sum(1) / np.maximum(offs[idx].sum(1), 1)) * GAME_SEC
+            lo, hi = np.percentile(boot, [2.5, 97.5])
+        out.append({"player_id": pid, "season": season, "team": g.team.iloc[-1], "is_import": bool(g.is_import.iloc[0]),
+                    "games": len(g), "minutes": sec.sum() / 60, "off_minutes": offs.sum() / 60, "opp40_on": on40,
+                    "opp40_off": off40, "diff": on40 - off40, "diff_lo": lo, "diff_hi": hi})
+    return pd.DataFrame(out)

@@ -882,3 +882,118 @@ def px_cb_heroes(pl: pd.DataFrame, n: int = 10) -> go.Figure:
                                          "<extra></extra>"))
     fig.update_xaxes(title="Эргэлтийн цонхонд авсан нийт оноо", range=[0, t.pts.max() * 1.35])
     return _layout(fig, "Эргэлтэд хамгийн их оноо авсан тоглогчид", height=380, showlegend=False)
+
+
+# ---------------------------------------------------------------- хамгаалалт ба бөмбөг булаалт
+def pot_table(tov: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
+    """Баг бүрийн тоглолтод: өрсөлдөгчийн бөмбөг алдалтаас авсан оноо (scored), өөрийн алдалтаас алдсан оноо (allowed)."""
+    g = games.set_index("game_id")
+    opp_team = [g.at[gid, "away_team"] if side == "home" else g.at[gid, "home_team"] for gid, side in zip(tov.game_id, tov.side)]
+    t = tov.assign(gainer=opp_team)
+    n = pd.concat([games.home_team, games.away_team]).value_counts()
+    out = pd.DataFrame({"scored": t.groupby("gainer").opp_pts.sum(), "allowed": t.groupby("team").opp_pts.sum(),
+                        "forced": t.groupby("gainer").size(), "committed": t.groupby("team").size()}).fillna(0)
+    out = out.div(n.reindex(out.index), axis=0)
+    return out.assign(net=out.scored - out.allowed).sort_values("net").reset_index(names="team")
+
+
+def px_pot(t: pd.DataFrame) -> go.Figure:
+    fig = go.Figure()
+    fig.add_trace(go.Bar(y=t.team, x=t.scored, orientation="h", name="Өрсөлдөгчийн алдалтаас авсан", marker_color=W_COLOR,
+                         customdata=t.forced, hovertemplate="%{y}: тоглолтод %{x:.1f} оноо (%{customdata:.1f} алдалт "
+                                                            "хийлгэсэн)<extra></extra>"))
+    fig.add_trace(go.Bar(y=t.team, x=-t.allowed, orientation="h", name="Өөрийн алдалтаас алдсан", marker_color=L_COLOR,
+                         customdata=np.c_[t.allowed, t.committed],
+                         hovertemplate="%{y}: тоглолтод %{customdata[0]:.1f} оноо алдсан (%{customdata[1]:.1f} алдалт)"
+                                       "<extra></extra>"))
+    fig.add_trace(go.Scatter(y=t.team, x=t.net, mode="markers", name="Цэвэр зөрүү",
+                             marker=dict(symbol="diamond", size=11, color=INK, line=dict(width=1, color="white")),
+                             hovertemplate="%{y}: цэвэр %{x:+.1f} оноо / тоглолт<extra></extra>"))
+    fig.update_layout(barmode="relative")
+    fig.add_vline(x=0, line_color="#94A3B8")
+    fig.update_xaxes(title="Тоглолтод ногдох оноо (← алдсан · авсан →)")
+    return _layout(fig, "Бөмбөг алдалтаас авсан ба алдсан оноо", height=420)
+
+
+def possession_value(tov: pd.DataFrame, dreb: pd.DataFrame, n_boot: int = 1000, seed: int = 42) -> pd.DataFrame:
+    """Эзэмшил эхэлсэн байдлаар нэг эзэмшилд авсан оноо, 95% хүрээ (тоглолтоор дахин түүвэрлэж)."""
+    rng = np.random.default_rng(seed)
+    rows = []
+    for label, d in (("Таслалтын дараа", tov[tov.live].rename(columns={"opp_pts": "pts"})),
+                     ("Хамгаалалтын самбарын дараа", dreb),
+                     ("Таслуулаагүй алдалтын дараа", tov[~tov.live].rename(columns={"opp_pts": "pts"}))):
+        per = d.groupby("game_id").pts.agg(["sum", "size"])
+        idx = rng.integers(0, len(per), (n_boot, len(per)))
+        boot = per["sum"].to_numpy()[idx].sum(1) / per["size"].to_numpy()[idx].sum(1)
+        rows.append({"start": label, "ppp": d.pts.mean(), "lo": np.percentile(boot, 2.5), "hi": np.percentile(boot, 97.5),
+                     "n": len(d)})
+    return pd.DataFrame(rows)
+
+
+def px_possession_value(v: pd.DataFrame, show_ci: bool = True) -> go.Figure:
+    d = v.sort_values("ppp")
+    colors = [W_COLOR if s.startswith("Таслалт") else L_COLOR for s in d.start]
+    fig = go.Figure(go.Bar(x=d.ppp, y=d.start, orientation="h", marker_color=colors, text=[f"{x:.2f}" for x in d.ppp],
+                           textposition="outside",
+                           error_x=dict(type="data", symmetric=False, array=d.hi - d.ppp, arrayminus=d.ppp - d.lo,
+                                        color="#334155", thickness=1.5) if show_ci else None,
+                           customdata=np.c_[d.n, d.lo, d.hi],
+                           hovertemplate="%{y}: эзэмшилд %{x:.2f} оноо (95% хүрээ %{customdata[1]:.2f}–%{customdata[2]:.2f}, "
+                                         "%{customdata[0]} эзэмшил)<extra></extra>"))
+    fig.update_xaxes(title="Нэг эзэмшилд авсан оноо", range=[0, d.hi.max() * 1.18])
+    return _layout(fig, "Довтолгоо юунаас эхэлсэн нь хэр чухал вэ", height=280, showlegend=False)
+
+
+def px_tov_kinds(tov: pd.DataFrame) -> go.Figure:
+    from src.insights import TOV_KINDS
+    kinds = [k for _, k in TOV_KINDS]
+    share = pd.crosstab(tov.team, tov.kind, normalize="index").reindex(columns=kinds, fill_value=0)
+    league = tov.kind.value_counts(normalize=True).reindex(kinds, fill_value=0)
+    share.loc["Лигийн дундаж"] = league
+    share = share.sort_values(kinds[0])
+    palette = [PALETTE["vermillion"], PALETTE["orange"], PALETTE["purple"], PALETTE["blue"], PALETTE["sky"],
+               PALETTE["green"], "#CBD5E1"]
+    fig = go.Figure()
+    for k, c in zip(kinds, palette):
+        fig.add_trace(go.Bar(y=share.index, x=share[k], name=k, orientation="h", marker_color=c,
+                             hovertemplate="%{y}: " + k + " %{x:.0%}<extra></extra>"))
+    fig.update_layout(barmode="stack")
+    fig.update_xaxes(tickformat=".0%", title="Бөмбөг алдалтын хувь")
+    return _layout(fig, "Ямар төрлийн бөмбөг алдалт гаргадаг вэ", height=460)
+
+
+def px_def_onoff(df: pd.DataFrame, show_ci: bool = True) -> go.Figure:
+    d = df.sort_values("diff", ascending=False)
+    colors = [IMPORT_COLORS[bool(v)] for v in d.is_import]
+    err = dict(type="data", symmetric=False, array=d.diff_hi - d["diff"], arrayminus=d["diff"] - d.diff_lo, color=NEUTRAL,
+               thickness=1.5) if show_ci else None
+    fig = go.Figure(go.Scatter(x=d["diff"], y=d.player_name, mode="markers", error_x=err,
+                               marker=dict(color=colors, size=10),
+                               customdata=np.c_[d.team, d.opp40_on, d.opp40_off, d.minutes, d.off_minutes],
+                               hovertemplate="<b>%{y}</b> (%{customdata[0]})<br>Талбай дээр: өрсөлдөгч 40 минутад "
+                                             "%{customdata[1]:.1f} оноо<br>Сэлгээнд: %{customdata[2]:.1f} оноо<br>"
+                                             "Ялгаа %{x:+.1f} · %{customdata[3]:.0f} / %{customdata[4]:.0f} минут"
+                                             "<extra></extra>"))
+    fig.add_vline(x=0, line_dash="dash", line_color=NEUTRAL)
+    fig.update_xaxes(title="Талбай дээр − сэлгээнд: өрсөлдөгчийн 40 минутад авсан оноо (сөрөг = сайн хамгаалалт)")
+    return _layout(fig, "Тоглогч талбай дээр байхад өрсөлдөгч бага оноо авсан уу", height=max(360, 24 * len(d) + 120),
+                   showlegend=False)
+
+
+def px_stl_tov(df: pd.DataFrame) -> go.Figure:
+    fig = go.Figure()
+    for imp in (False, True):
+        part = df[df.is_import.astype(bool) == imp]
+        fig.add_trace(go.Scatter(
+            x=part.stl36, y=part.tov36, mode="markers", name=IMPORT_LABELS[imp],
+            marker=dict(color=IMPORT_COLORS[imp], size=(6 + part.minutes / 60).clip(upper=26).tolist(), opacity=0.7,
+                        line=dict(width=1, color="white")),
+            customdata=np.c_[part.player_name, part.team, part.minutes, part.stl, part.tov],
+            hovertemplate="<b>%{customdata[0]}</b> (%{customdata[1]})<br>36 минутад таслалт %{x:.1f}, бөмбөг алдалт "
+                          "%{y:.1f}<br>нийт %{customdata[3]} таслалт, %{customdata[4]} алдалт, %{customdata[2]:.0f} минут"
+                          "<extra></extra>"))
+    fig.add_vline(x=float(df.stl36.median()), line_dash="dot", line_color=NEUTRAL)
+    fig.add_hline(y=float(df.tov36.median()), line_dash="dot", line_color=NEUTRAL)
+    fig.update_xaxes(title="Таслалт / 36 минут (их нь сайн)")
+    fig.update_yaxes(title="Бөмбөг алдалт / 36 минут (бага нь сайн)")
+    return _layout(fig, "Бөмбөг булаадаг ба алддаг тоглогчид (баруун доод = хамгийн сайн)", height=440)

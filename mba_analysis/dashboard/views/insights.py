@@ -4,7 +4,8 @@ import streamlit as st
 import coach
 from data_access import current_filters, load, team_logos
 from src.insights import stability_pairs
-from plots import (cb_flip_table, px_assisted, px_cb_factors, px_cb_flip, px_cb_heroes, px_cb_timing, px_comebacks, px_distance, px_imports_on_court, px_lead_safety, px_off_def, px_stability,
+from plots import (cb_flip_table, possession_value, pot_table, px_def_onoff, px_possession_value, px_pot, px_stl_tov,
+                   px_tov_kinds, px_assisted, px_cb_factors, px_cb_flip, px_cb_heroes, px_cb_timing, px_comebacks, px_distance, px_imports_on_court, px_lead_safety, px_off_def, px_stability,
                    px_stability_pairs, px_usage)
 from ui import chart_note, coach as coach_box, findings, page_header, scoreboard, section, show_chart
 
@@ -140,8 +141,8 @@ def comeback_drilldown() -> None:
         game_box(gid)
 
 
-tab_game, tab_shot, tab_team, tab_import = st.tabs(["Тоглолтын явц", "Шидэлт ба дамжуулалт", "Баг ба тоглогч",
-                                                    "Гадаад тоглогч"])
+tab_game, tab_shot, tab_team, tab_def, tab_import = st.tabs(["Тоглолтын явц", "Шидэлт ба дамжуулалт", "Баг ба тоглогч",
+                                                             "Хамгаалалт", "Гадаад тоглогч"])
 
 with tab_game:
     section("Тэргүүлж байгаа баг хэр найдвартай ялдаг вэ?")
@@ -268,6 +269,82 @@ with tab_team:
             f"давтагддаг (хамаарал {style.r.min():.2f}–{style.r.max():.2f}). Харин шидэлтийн оновч бараг давтагддаггүй "
             f"({eff.r.min():.2f}–{eff.r.max():.2f}): нэг улиралд оновч өндөр байсан тоглогч дараа улиралд дундаж руу "
             "буцах нь элбэг. Тиймээс тоглогч сонгохдоо нэг улирлын оновчид бус, тоглолтын хэв маягт нь найдах нь зөв.")
+
+@st.fragment
+def defense_onoff_section() -> None:
+    section("Тоглогч талбай дээр байхад өрсөлдөгч хэдэн оноо авсан бэ?",
+            "Хамгаалалтын «талбай дээр − сэлгээнд»: сөрөг утга = тэр тоглогч байхад баг бага оноо алдсан.")
+    c1, c2 = st.columns(2)
+    min_minutes = c1.slider("Хамгийн багадаа хэдэн минут тоглосон", 100, 800, 300, step=50, key="def_min")
+    n = c2.slider("Дээд ба доод талаас хэдэн тоглогч", 3, 15, 8, key="def_n")
+    o = load("ins_def_onoff")
+    o = o[(o.season == f.season) & (o.minutes >= min_minutes) & (o.off_minutes >= 150) & o["diff"].notna()]
+    if f.teams:
+        o = o[o.team.isin(f.teams)]
+    if f.import_status != "Бүгд":
+        o = o[o.is_import.astype(bool) == (f.import_status == "Гадаад")]
+    if o.empty:
+        st.info("Энэ шүүлтүүрт хангалттай минут тоглосон тоглогч алга. Минутын доод хязгаарыг бууруулна уу.")
+        return
+    sel = pd.concat([o.nsmallest(n, "diff"), o.nlargest(n, "diff")]).drop_duplicates("player_id")
+    show_chart(px_def_onoff(sel, f.show_ci), width="stretch")
+    chart_note("Цэг = тоглогч талбай дээр байх үед өрсөлдөгчийн 40 минутад авсан оноо − тэр сэлгээнд байх үеийнх; "
+               "зураас = 95% хүрээ (тоглолтоор дахин түүвэрлэж). Зүүн (сөрөг) = тоглогч байхад баг бага оноо алдсан. "
+               "Улаан-улбар = гадаад, цэнхэр = дотоод.",
+               f"MBA тоглолтын явцын бичлэг, {season_txt}; талбай дээрх 5 тоглогчийг солилтоос сэргээсэн, солилтын бичлэг "
+               f"бүрэн тоглолтууд; {min_minutes}+ минут тоглож, 150+ минут сэлгээнд байсан {len(o)} тоглогч.",
+               kind="Цэгэн график, 95% хүрээтэй (dot plot)", files=["pbp", "player_games"])
+    coach_box(coach.def_onoff(o))
+
+
+with tab_def:
+    tov_s = load("ins_tov")
+    tov_s = tov_s[tov_s.season == f.season]
+    games_s = load("games")
+    games_s = games_s[games_s.season == f.season]
+    section("Бөмбөг алдалтаас хэн илүү оноо авдаг вэ?",
+            "Ногоон = өрсөлдөгчийн алдалтаас авсан оноо, саарал = өөрийн алдалтаас алдсан оноо; ромб = цэвэр зөрүү.")
+    pt = pot_table(tov_s, games_s)
+    show_chart(px_pot(pt), width="stretch")
+    chart_note("Бөмбөг алдалт бүрийн дараах эзэмшилд өрсөлдөгч хэдэн оноо авсныг тоолж, багаар нэгтгэн тоглолтод хуваасан. "
+               "Ромб баруун тийш = баг өрсөлдөгчийн алдалтаас өөрийнхөөсөө илүү оноо авдаг.",
+               f"MBA тоглолтын явцын бичлэг, {season_txt}, {len(tov_s):,} бөмбөг алдалт. Эзэмшил дуусах: оносон шидэлт, "
+               "өрсөлдөгчийн хамгаалалтын самбар, дахин бөмбөг алдалт эсвэл үе дуусах.",
+               kind="Хоёр талт хэвтээ багана график + ромб", files=["pbp", "games"])
+    coach_box(coach.pot(pt))
+    left, right = st.columns([2, 3], gap="large")
+    with left:
+        dreb_s = load("ins_dreb")
+        pv = possession_value(tov_s, dreb_s[dreb_s.season == f.season])
+        show_chart(px_possession_value(pv, f.show_ci), width="stretch")
+        chart_note("Довтолгоо юунаас эхэлснээр нэг эзэмшилд дунджаар хэдэн оноо авсан; зураас = 95% хүрээ. Таслалтын "
+                   "дараах довтолгоо ихэвчлэн хамгаалалт бүрдээгүй үед хурдан явагддаг.",
+                   f"MBA тоглолтын явцын бичлэг, {season_txt}.", kind="Хэвтээ багана график, 95% хүрээтэй",
+                   files=["pbp"])
+        coach_box(coach.possession_value(pv))
+    with right:
+        show_chart(px_tov_kinds(tov_s), width="stretch")
+        chart_note("Мөр бүр = 1 багийн бөмбөг алдалтыг төрлөөр нь задалсан хувь (нийлбэр 100%); дээд мөр нь лигийн дундаж.",
+                   f"MBA тоглолтын явцын бичлэгийн бөмбөг алдалтын тайлбар, {season_txt}.",
+                   kind="Овоолсон хэвтээ багана график (100%)", files=["pbp"])
+        coach_box(coach.tov_kinds(tov_s))
+    defense_onoff_section()
+    section("Хэн бөмбөг булааж, хэн алддаг вэ?")
+    st_ = load("ins_stl_tov")
+    st_ = st_[(st_.season == f.season) & (st_.minutes >= 300)]
+    if f.teams:
+        st_ = st_[st_.team.isin(f.teams)]
+    if f.import_status != "Бүгд":
+        st_ = st_[st_.is_import.astype(bool) == (f.import_status == "Гадаад")]
+    if st_.empty:
+        st.info("Энэ шүүлтүүрт 300-аас олон минут тоглосон тоглогч алга.")
+    else:
+        show_chart(px_stl_tov(st_), width="stretch")
+        chart_note("Цэг бүр 1 тоглогч, том цэг = олон минут. Хэвтээ = 36 минутад таслалт, босоо = 36 минутад бөмбөг алдалт; "
+                   "тасархай шугам = голч. Баруун доод булан = олон булааж, цөөн алддаг.",
+                   f"MBA хайрцаг оноо, {season_txt}, 300+ минут тоглосон {len(st_)} тоглогч.",
+                   kind="Тойргон цэгэн график (bubble chart)", files=["player_games"])
+        coach_box(coach.stl_tov(st_))
 
 with tab_import:
     section("Гадаад тоглогч тоглолтын аль үед талбай дээр байдаг вэ?")

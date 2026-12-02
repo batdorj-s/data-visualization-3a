@@ -240,3 +240,10 @@ def test_win_calculator_can_switch_to_donut():
     from plots import px_win_pie
     fig = px_win_pie(0.69, "A", "B", 0.59, 0.78)
     assert list(fig.data[0].values) == pytest.approx([0.69, 0.31]) and "59%–78%" in fig.layout.annotations[0].text
+
+
+def test_defense_tab_renders_with_coach_notes():
+    at = run("views/insights.py")
+    assert not at.exception, [e.value for e in at.exception]
+    html = " ".join(h.proto.body for h in at.get("html"))
+    assert "Бөмбөг алдалтаас хэн илүү оноо авдаг вэ?" in html and "Таслалтаас эхэлсэн довтолгоо" in html
