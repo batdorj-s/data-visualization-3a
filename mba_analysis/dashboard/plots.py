@@ -216,6 +216,20 @@ def px_quantile_dots(p: float, n: int = 20, team_a: str = "А", team_b: str = "�
     return _layout(fig, f"{n} тоглолт тоглогдвол: {team_a} ≈ {k}, {team_b} ≈ {n - k} ялна", height=200)
 
 
+def px_win_pie(p: float, team_a: str = "А", team_b: str = "Б", lo: float | None = None, hi: float | None = None) -> go.Figure:
+    """Ялах магадлалыг цагираг (donut) графикаар: хоёр хэсэг, төвд нь Баг А-гийн магадлал (хүрээтэй бол доор нь)."""
+    fig = go.Figure(go.Pie(labels=[team_a, team_b], values=[p, 1 - p], hole=0.62, sort=False, direction="clockwise",
+                           marker=dict(colors=[A_COLOR, B_COLOR], line=dict(color="white", width=3)),
+                           textinfo="percent", texttemplate="%{percent:.0%}", textfont=dict(size=14, color="white"),
+                           hovertemplate="%{label}: ялах магадлал %{value:.0%}<extra></extra>"))
+    center = f"<b>{p:.0%}</b><br><span style='font-size:12px'>{team_a}</span>"
+    if lo is not None and hi is not None:
+        center += f"<br><span style='font-size:11px;color:#5B6B7F'>хүрээ {lo:.0%}–{hi:.0%}</span>"
+    fig.add_annotation(text=center, x=0.5, y=0.5, xref="paper", yref="paper", showarrow=False, font=dict(size=26, color=INK))
+    fig.update_layout(legend=dict(orientation="h", y=-0.05, x=0.5, xanchor="center"))
+    return _layout(fig, f"Ялах магадлал: {team_a} {p:.0%} · {team_b} {1 - p:.0%}", height=340, showlegend=True)
+
+
 def px_clusters(clusters: pd.DataFrame, selected: str | None = None) -> go.Figure:
     fig = go.Figure()
     cmap = cluster_colors(clusters.cluster_name)

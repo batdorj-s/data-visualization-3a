@@ -3,7 +3,7 @@ import streamlit as st
 
 import coach
 from data_access import current_filters, latest_elo, load, team_logos
-from plots import px_clusters, px_quantile_dots
+from plots import px_clusters, px_quantile_dots, px_win_pie
 from src.build_dashboard_data import win_probability
 from ui import chart_note, coach as coach_box, findings, page_header, section, show_chart, team_header
 
@@ -78,12 +78,21 @@ def win_calculator():
         team_header(t2, logos.get(t2), "Баг Б", [("Хүчний оноо", f"{elo[t2]:.0f}"), ("Ялах магадлал", f"{1 - p:.0%}")])
     if f.show_ci:
         st.caption(f"{t1} ялах магадлалын 95% хүрээ: {lo:.0%}–{hi:.0%} (1500 = лигийн дундаж хүчний оноо).")
-    show_chart(px_quantile_dots(p, 20, t1, t2), width="stretch")
-    chart_note(f"20 тойрог = 20 удаа тоглосон гэж төсөөлөхөд цэнхэр нь {t1}, улаан-улбар нь {t2}-ийн ялалт. "
-               "Магадлалыг «20-оос хэд» гэж харах нь хувиас илүү ойлгомжтой."
-               + (f" Бодит магадлал {lo:.0%}–{hi:.0%} хооронд байх магадлалтай." if f.show_ci else ""),
-               "хоёр багийн одоогийн хүчний оноо; томьёог 2025–26, 2026–27 улирлын тоглолтоор тааруулсан.",
-               kind="Тоон цэгэн зураг (quantile dot plot)", files=["games", "game_matrix"])
+    view = st.segmented_control("Дүрслэл", ["Тоон цэг", "Цагираг"], default="Тоон цэг", key="wp_view", required=True,
+                                help="Тоон цэг = «20 удаа тоглоход хэд нь ялах вэ», цагираг = нийт 100%-ийн хуваарь")
+    ci = f" Бодит магадлал {lo:.0%}–{hi:.0%} хооронд байх магадлалтай." if f.show_ci else ""
+    if view == "Цагираг":
+        show_chart(px_win_pie(p, t1, t2, *((lo, hi) if f.show_ci else (None, None))), width="stretch")
+        chart_note(f"Цагирагийн цэнхэр хэсэг = {t1}, улаан-улбар = {t2} ялах магадлал; хоёулаа нийлээд 100%. "
+                   "Төвд нь Баг А-гийн магадлал." + ci,
+                   "хоёр багийн одоогийн хүчний оноо; томьёог 2025–26, 2026–27 улирлын тоглолтоор тааруулсан.",
+                   kind="Цагираг график (donut chart)", files=["games", "game_matrix"])
+    else:
+        show_chart(px_quantile_dots(p, 20, t1, t2), width="stretch")
+        chart_note(f"20 тойрог = 20 удаа тоглосон гэж төсөөлөхөд цэнхэр нь {t1}, улаан-улбар нь {t2}-ийн ялалт. "
+                   "Магадлалыг «20-оос хэд» гэж харах нь хувиас илүү ойлгомжтой." + ci,
+                   "хоёр багийн одоогийн хүчний оноо; томьёог 2025–26, 2026–27 улирлын тоглолтоор тааруулсан.",
+                   kind="Тоон цэгэн зураг (quantile dot plot)", files=["games", "game_matrix"])
     coach_box(coach.win_calc(t1, t2, p))
 
 
