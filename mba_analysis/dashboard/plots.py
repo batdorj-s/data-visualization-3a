@@ -17,9 +17,21 @@ INK, MUTED, GRID, AXIS = "#0F172A", "#64748B", "#EDF1F6", "#C3CEDC"
 LABELS = {**CHART_LABELS, "EFF": "Үр ашгийн оноо (EFF)"}
 
 
+TOP_LEGEND = dict(legend=dict(orientation="h", yanchor="bottom", y=1.0, xanchor="left", x=0, font=dict(size=12)),
+                  margin=dict(l=10, r=44, t=92, b=10))  # тэнхлэгийн нэртэй давхцахгүйн тулд тайлбарыг гарчгийн доор
+
+
+def _top_legend(fig: go.Figure) -> go.Figure:
+    return fig.update_layout(**TOP_LEGEND)
+
+
 def _layout(fig: go.Figure, title: str, height: int = 420, **kw) -> go.Figure:
     """Бүх графикийн нэгдсэн загвар: цагаан суурь, зөөлөн тор, тод гарчиг, нэг фонт, нэг hover загвар."""
     margin = kw.pop("margin", dict(l=10, r=44, t=58, b=10))
+    # Доорх тайлбарыг (legend) тэнхлэгийн шугамаас ≈100 px доош: тэнхлэгийн шошго ба нэртэй давхцахгүй.
+    # Paper координат нь графикийн өндрөөс хамаардаг тул пикселийг өндөрт хувааж тооцно.
+    plot_h = max(height - margin.get("t", 58) - margin.get("b", 10), 120)
+    legend_y = -min(100 / plot_h, 0.6)
     fig.update_layout(title=dict(text=title, x=0.01, xanchor="left", y=0.97, yanchor="top",
                                  font=dict(size=15, color=INK, family=FONT["family"], weight=600)),
                       font=FONT, height=height, margin=margin, plot_bgcolor="white", paper_bgcolor="white",
@@ -28,8 +40,8 @@ def _layout(fig: go.Figure, title: str, height: int = 420, **kw) -> go.Figure:
                                    activecolor="#1B3A6B"),
                       hovermode="closest",
                       hoverlabel=dict(bgcolor="white", bordercolor=AXIS, font=dict(family=FONT["family"], size=13, color=INK)),
-                      legend=dict(orientation="h", y=-0.22, font=dict(size=12, color="#334155"), bgcolor="rgba(0,0,0,0)",
-                                  itemsizing="constant"),
+                      legend=dict(orientation="h", y=legend_y, yanchor="top", font=dict(size=12, color="#334155"),
+                                  bgcolor="rgba(0,0,0,0)", itemsizing="constant"),
                       colorway=[PALETTE["blue"], PALETTE["vermillion"], PALETTE["green"], PALETTE["orange"],
                                 PALETTE["purple"], "#56B4E9"],
                       **kw)
@@ -850,7 +862,7 @@ def px_cb_factors(f: pd.DataFrame, show_ci: bool = True) -> go.Figure:
     fig.add_vline(x=0.5, line_dash="dash", line_color=NEUTRAL, annotation_text="50% = давуу биш",
                   annotation_position="bottom right", annotation_font=dict(size=11, color="#475569"))
     fig.update_xaxes(tickformat=".0%", range=[0, 1.05], title="Ялагч өрсөлдөгчөөсөө давуу байсан тоглолтын хувь")
-    return _layout(fig, "Эргэлтийн үед ялагч юугаараа давуу байв", height=380)
+    return _top_legend(_layout(fig, "Эргэлтийн үед ялагч юугаараа давуу байв", height=380))
 
 
 def px_cb_timing(g: pd.DataFrame) -> go.Figure:
@@ -912,7 +924,7 @@ def px_pot(t: pd.DataFrame) -> go.Figure:
     fig.update_layout(barmode="relative")
     fig.add_vline(x=0, line_color="#94A3B8")
     fig.update_xaxes(title="Тоглолтод ногдох оноо (← алдсан · авсан →)")
-    return _layout(fig, "Бөмбөг алдалтаас авсан ба алдсан оноо", height=420)
+    return _top_legend(_layout(fig, "Бөмбөг алдалтаас авсан ба алдсан оноо", height=420))
 
 
 def possession_value(tov: pd.DataFrame, dreb: pd.DataFrame, n_boot: int = 1000, seed: int = 42) -> pd.DataFrame:
@@ -959,7 +971,7 @@ def px_tov_kinds(tov: pd.DataFrame) -> go.Figure:
                              hovertemplate="%{y}: " + k + " %{x:.0%}<extra></extra>"))
     fig.update_layout(barmode="stack")
     fig.update_xaxes(tickformat=".0%", title="Бөмбөг алдалтын хувь")
-    return _layout(fig, "Ямар төрлийн бөмбөг алдалт гаргадаг вэ", height=460)
+    return _top_legend(_layout(fig, "Ямар төрлийн бөмбөг алдалт гаргадаг вэ", height=460))
 
 
 def px_def_onoff(df: pd.DataFrame, show_ci: bool = True) -> go.Figure:
@@ -996,4 +1008,4 @@ def px_stl_tov(df: pd.DataFrame) -> go.Figure:
     fig.add_hline(y=float(df.tov36.median()), line_dash="dot", line_color=NEUTRAL)
     fig.update_xaxes(title="Таслалт / 36 минут (их нь сайн)")
     fig.update_yaxes(title="Бөмбөг алдалт / 36 минут (бага нь сайн)")
-    return _layout(fig, "Бөмбөг булаадаг ба алддаг тоглогчид (баруун доод = хамгийн сайн)", height=440)
+    return _top_legend(_layout(fig, "Бөмбөг булаадаг ба алддаг тоглогчид (баруун доод = хамгийн сайн)", height=440))
