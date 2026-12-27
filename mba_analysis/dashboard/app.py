@@ -12,7 +12,7 @@ from hot_reload import reload_stale  # noqa: E402
 
 reload_stale(HERE.parent)  # deploy-ийн дараа хуучин plots/ui/src модулийг шинэчилнэ (ImportError-оос сэргийлнэ)
 
-from data_access import filters_state, filters_toolbar, keep_filter_state, snapshot  # noqa: E402
+from data_access import PAGE_FILTERS, filters_state, filters_toolbar, keep_filter_state, snapshot  # noqa: E402
 from ui import error_state, filter_summary, footer, inject_css  # noqa: E402
 
 st.set_page_config(page_title="MBA Analytics — Монголын сагсан бөмбөгийн лигийн шинжилгээ",
@@ -41,7 +41,7 @@ keep_filter_state()
 section = next(sec for sec, ps in pages.items() if any(p.url_path == nav.url_path for p in ps))
 if section == "Шинжилгээ":  # шүүлтүүр зөвхөн шинжилгээний хуудсанд утга учиртай
     f = filters_toolbar((section, nav.title))
-    filter_summary(f)
+    filter_summary(f, PAGE_FILTERS[nav.title])
 else:
     f = filters_state()
     st.html(f'<nav class="mba-crumb mba-crumb--solo" aria-label="Байршил"><span>{section}</span>'
