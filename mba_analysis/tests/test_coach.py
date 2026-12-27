@@ -50,6 +50,19 @@ def test_coach_text_tracks_the_data(season):
     assert f"**{safe.bin}**" in coach.lead_safety(lead)[0]
 
 
+@pytest.mark.parametrize("a,b,says,never", [
+    ((18, 9, 6.7), (18, 9, 1.0), "онооны зөрүүгээр л", "ялалтын хувиар"),     # 2025–26: XAC Broncos, SG Apes
+    ((18, 8, 1.0), (18, 9, 6.7), "ялалтын хувиар л", "онооны зөрүүгээр л"),
+    ((18, 9, 2.0), (18, 9, 2.0), "зөрүү нь ч тэнцүү", "түрүүлж"),
+    ((17, 7, 3.0), (18, 9, 2.0), "1 ялалтаар цөөн боловч ялалтын хувиар л", "ижил тооны"),
+    ((20, 7, 3.0), (18, 9, 2.0), "ердөө 2 ялалтаар илүү", "ижил тооны"),
+])
+def test_standings_names_the_real_tiebreaker(a, b, says, never):
+    t = pd.DataFrame([a, b], columns=["W", "L", "net"], index=["A", "B"]).assign(pct=lambda d: d.W / (d.W + d.L))
+    first = coach.standings(t)[0]
+    assert says in first and never not in first
+
+
 def test_coach_rules_of_thumb():
     assert "ойролцоо" in coach.win_calc("A", "B", 0.5)[1]
     assert "20-оос ердөө 4" in coach.win_calc("A", "B", 0.8)[1]

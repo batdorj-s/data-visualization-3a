@@ -36,10 +36,18 @@ def standings(table: pd.DataFrame) -> list[str]:
         return []
     a, b = table.iloc[0], table.iloc[1]
     gap = int(a.W - b.W)
+    # Байрыг ялалтын хувь, дараа нь онооны зөрүүгээр эрэмбэлдэг: хувь тэнцсэн бол шийдсэн зүйл нь зөрүү.
+    if not np.isclose(a.pct, b.pct):
+        by = "ялалтын хувиар л түрүүлж байна"
+    elif not np.isclose(a.net, b.net):
+        by = f"онооны зөрүүгээр л түрүүлж байна ({a.net:+.1f} ба {b.net:+.1f})"
+    else:
+        by = "онооны зөрүү нь ч тэнцүү байна"
     head = f"Тэргүүлэгч **{table.index[0]}** баг ({int(a.W)}–{int(a.L)}) 2-р байрын {table.index[1]} баг"
     out = [f"{head}аас {gap} ялалтаар илүү." if gap > 2 else
            f"{head}аас ердөө {gap} ялалтаар илүү — тэргүүллийн төлөөх өрсөлдөөн ширүүн." if gap > 0 else
-           f"{head}тай ижил тооны ялалттай бөгөөд ялалтын хувиар л түрүүлж байна — өрсөлдөөн ширүүн."]
+           f"{head}тай ижил тооны ялалттай бөгөөд {by} — өрсөлдөөн ширүүн." if gap == 0 else
+           f"{head}аас {-gap} ялалтаар цөөн боловч {by} — өрсөлдөөн ширүүн."]
     best_net = table.net.idxmax()
     if best_net != table.index[0]:
         out.append(f"Онооны зөрүүгээр хамгийн давуу нь **{best_net}** баг ({table.net.max():+.1f}). Байраасаа илүү хүчтэй "
