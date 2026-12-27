@@ -42,6 +42,7 @@ def team_names(season: str) -> list[str]:
 
 
 def reset_filters() -> None:
+    """Бүх хуудасны шүүлтүүрийг анхдагчид буцаана."""
     for k, v in DEFAULTS.items():
         st.session_state[k] = list(v) if isinstance(v, list) else v
     st.session_state.pop("highlight_team", None)
@@ -97,6 +98,17 @@ def team_info() -> pd.DataFrame:
 
 FILTER_KEYS = (*DEFAULTS, "highlight_team")
 
+# Хуудас бүрийн үнэхээр ашигладаг шүүлтүүр (улирал бүх хуудсанд бий). Энд байхгүй шүүлтүүр тухайн хуудсанд харагдахгүй,
+# харин сонголт нь хадгалагдаж, ашигладаг хуудсанд очиход хэвээр байна.
+PAGE_FILTERS = {
+    "Тойм": ("min_gp", "show_ci", "highlight_team"),
+    "Тоглогчид": ("teams", "positions", "import_status", "min_gp", "show_ci", "highlight_team"),
+    "Багууд": ("highlight_team",),
+    "Шидэлт ба тоглолтын явц": ("import_status", "show_ci", "highlight_team"),
+    "Олдворууд": ("teams", "import_status", "show_ci", "highlight_team"),
+    "Машин сургалт": ("show_ci",),
+}
+
 
 def keep_filter_state() -> None:
     """Шүүлтүүрийн widget-гүй хуудсанд (Тусламж) очиход Streamlit тэдгээрийн утгыг устгадаг тул дахин бичиж хадгална."""
@@ -106,9 +118,9 @@ def keep_filter_state() -> None:
 
 
 def filters_state() -> Filters:
-    """Toolbar зурахгүй хуудсанд session_state-ээс шүүлтүүрийг уншина."""
+    """session_state-ээс шүүлтүүрийг уншина (тухайн хуудсанд харагдахгүй байгаа нь ч хадгалагдсан утгатайгаа)."""
     g = st.session_state.get
-    return Filters(g("season", DEFAULTS["season"]), list(g("teams", [])), list(g("positions", [])),
+    return Filters(g("season", DEFAULTS["season"]), list(g("teams") or []), list(g("positions") or []),
                    g("import_status", "Бүгд"), g("min_gp", 5), g("show_ci", True), g("highlight_team"))
 
 
@@ -118,7 +130,8 @@ def _count(label: str, n: int) -> str:
 
 def filters_toolbar(crumb: tuple[str, str]) -> Filters:
     """SaaS загварын дээд самбар: зүүн талд байршил (хэсэг / хуудас), баруун талд шүүлтүүрийн товчлуурууд (popover).
-    Бүх шүүлтүүр бүх хуудсанд нэг дор үйлчилнэ; идэвхтэй шүүлтүүр товчлуур дээрээ тоогоор, доор нь чипээр харагдана."""
+    Зөвхөн тухайн хуудасны ашигладаг шүүлтүүрийг (PAGE_FILTERS) зурна; идэвхтэй нь товчлуур дээрээ тоогоор, доор нь чипээр."""
+    use = PAGE_FILTERS[crumb[1]]
     for k in ("season", "min_gp", "show_ci"):  # анхдагчийг session_state-д тавьж, widget-д value= давхар өгөхгүй
         st.session_state.setdefault(k, DEFAULTS[k])
     bar = st.container(horizontal=True, vertical_alignment="center", gap="small", key="mba_toolbar")
@@ -134,25 +147,33 @@ def filters_toolbar(crumb: tuple[str, str]) -> Filters:
             st.session_state["teams"] = [t for t in cur if t in teams]
         if st.session_state.get("highlight_team") not in teams:
             st.session_state.pop("highlight_team", None)
-        with st.popover(_count("Баг", len(st.session_state.get("teams") or [])), icon=":material/groups:", key="pop_teams"):
-            sel_teams = st.multiselect("Баг", teams, key="teams", placeholder="Бүх баг")
-        with st.popover(_count("Байрлал", len(st.session_state.get("positions") or [])), icon=":material/sports_basketball:",
-                        key="pop_pos"):
-            positions = st.pills("Байрлал", POSITIONS, selection_mode="multi", key="positions") or []
-        imp_now = st.session_state.get("import_status", "Бүгд")
-        with st.popover("Тоглогч" if imp_now == "Бүгд" else f"Тоглогч · {imp_now.lower()}", icon=":material/public:",
-                        key="pop_imp"):
-            imp = st.radio("Тоглогчийн төрөл", IMPORT_OPTIONS, key="import_status",
-                           help="Гадаад = лигийн гадаад тоглогчийн квотоор тоглож буй тоглогч")
-        with st.popover("Нарийвчлал", icon=":material/tune:", key="pop_more"):
-            min_gp = st.slider("Хамгийн багадаа хэдэн тоглолт тоглосон", 1, 30, key="min_gp",
-                               help="Цөөн тоглолттой тоглогчийн дундаж санамсаргүй их хэлбэлздэг тул анхдагчаар 5+")
-            show_ci = st.toggle("Магадлалтай хүрээг харуулах", key="show_ci",
-                                help="Дата цөөн үед бодит утга хаана байж болохыг сүүдэр/шугамаар харуулна (95% магадлал)")
-        with st.popover(st.session_state.get("highlight_team") or "Онцлох баг", icon=":material/star:", key="pop_hl"):
-            highlight = st.selectbox("Онцлох баг", teams, key="highlight_team", index=None, placeholder="Сонгоогүй",
-                                     help="Сонгосон баг бүх хуудасны график дээр тодорч харагдана")
-    return Filters(season, sel_teams, positions, imp, min_gp, show_ci, highlight)
+        if "teams" in use:
+            with st.popover(_count("Баг", len(st.session_state.get("teams") or [])), icon=":material/groups:",
+                            key="pop_teams"):
+                st.multiselect("Баг", teams, key="teams", placeholder="Бүх баг")
+        if "positions" in use:
+            with st.popover(_count("Байрлал", len(st.session_state.get("positions") or [])),
+                            icon=":material/sports_basketball:", key="pop_pos"):
+                st.pills("Байрлал", POSITIONS, selection_mode="multi", key="positions")
+        if "import_status" in use:
+            imp_now = st.session_state.get("import_status", "Бүгд")
+            with st.popover("Тоглогч" if imp_now == "Бүгд" else f"Тоглогч · {imp_now.lower()}", icon=":material/public:",
+                            key="pop_imp"):
+                st.radio("Тоглогчийн төрөл", IMPORT_OPTIONS, key="import_status",
+                         help="Гадаад = лигийн гадаад тоглогчийн квотоор тоглож буй тоглогч")
+        if "min_gp" in use or "show_ci" in use:
+            with st.popover("Нарийвчлал", icon=":material/tune:", key="pop_more"):
+                if "min_gp" in use:
+                    st.slider("Хамгийн багадаа хэдэн тоглолт тоглосон", 1, 30, key="min_gp",
+                              help="Цөөн тоглолттой тоглогчийн дундаж санамсаргүй их хэлбэлздэг тул анхдагчаар 5+")
+                if "show_ci" in use:
+                    st.toggle("Магадлалтай хүрээг харуулах", key="show_ci",
+                              help="Дата цөөн үед бодит утга хаана байж болохыг сүүдэр/шугамаар харуулна (95% магадлал)")
+        if "highlight_team" in use:
+            with st.popover(st.session_state.get("highlight_team") or "Онцлох баг", icon=":material/star:", key="pop_hl"):
+                st.selectbox("Онцлох баг", teams, key="highlight_team", index=None, placeholder="Сонгоогүй",
+                             help="Сонгосон баг графикууд дээр тодорч харагдана; өөр хуудсанд шилжихэд хадгалагдана")
+    return filters_state()
 
 
 def current_filters() -> Filters:

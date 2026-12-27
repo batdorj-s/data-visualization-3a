@@ -114,7 +114,7 @@ a:focus-visible, button:focus-visible, [role="tab"]:focus-visible {{
 /* ---- дээд самбар: байршил + шүүлтүүр ---- */
 /* sticky-г Streamlit-ийн wrapper дээр тавина (дотор талын блок дээр тавибал wrapper-ээсээ гарч наалдахгүй) */
 [data-testid="stLayoutWrapper"]:has(> .st-key-mba_toolbar) {{ position: sticky; top: 3.5rem; z-index: 50;
-  background: color-mix(in srgb, var(--mba-bg) 88%, transparent); backdrop-filter: blur(8px); }}
+  background: var(--mba-bg); }}
 .st-key-mba_toolbar {{ padding: 10px 0; margin: 0 0 .6rem 0; border-bottom: 1px solid var(--mba-border); }}
 .st-key-mba_toolbar > div:first-child {{ margin-right: auto; }}
 .mba-crumb {{ display: flex; gap: 8px; align-items: center; font-size: .875rem; color: var(--mba-text-3); white-space: nowrap; }}
@@ -236,7 +236,7 @@ a:focus-visible, button:focus-visible, [role="tab"]:focus-visible {{
 
 /* ---- графикийн тэмдэглэл ---- */
 .mba-note {{ font-size: .82rem; line-height: 1.55; color: var(--mba-text-2); margin: -.2rem 2px 1rem 2px; }}
-.mba-note .mba-badge {{ margin-right: 6px; vertical-align: 1px; }}
+.mba-note .mba-badge {{ margin-right: 6px; vertical-align: 1px; max-width: 100%; white-space: normal; border-radius: 10px; }}
 .mba-note__src {{ color: var(--mba-text-3); margin-top: 3px; font-size: .78rem; }}
 .mba-note code, .mba-source code {{ color: var(--mba-text-2); background: var(--mba-muted); padding: 0 4px; border-radius: 4px; font-size: .74rem; }}
 .mba-source {{ color: var(--mba-text-3); font-size: .78rem; }}
@@ -282,6 +282,14 @@ a:focus-visible, button:focus-visible, [role="tab"]:focus-visible {{
 @media (max-width: 640px) {{
   [data-testid="stMainBlockContainer"] {{ padding-left: 1rem; padding-right: 1rem; padding-top: 4rem; }}
   .mba-head h1 {{ font-size: 1.5rem; }}
+  /* шүүлтүүр нэг мөрөнд: багтахгүй бол хажуу тийш гүйлгэнэ (олон мөр болж дэлгэц эзлэхгүй) */
+  .st-key-mba_toolbar {{ flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 6px 0; gap: 8px; }}
+  .st-key-mba_toolbar button {{ padding-left: 10px; padding-right: 10px; }}
+  .st-key-mba_toolbar [data-testid="stPopoverButton"] span[data-has-shortcut] > span:has(> [data-testid="stIconMaterial"]) {{ display: none; }}
+  .st-key-mba_toolbar > * {{ flex: none; }}
+  .st-key-mba_toolbar > div:first-child {{ display: none; }}  /* байршил: хуудасны гарчиг яг доор нь бий */
+  .st-key-mba_toolbar button {{ min-height: 44px; }}
+  [data-testid="stPlotlyChart"] .modebar-container {{ display: none; }}  /* утсанд графикийн гарчгийг халхалдаг */
   .mba-head__meta {{ align-items: flex-start; }}
   .mba-stats {{ grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }}
   .mba-kpi {{ padding: 12px 14px; }}
@@ -505,20 +513,21 @@ def error_state(title: str, text: str = "") -> None:
             f'<div class="mba-state__title">{esc(title)}</div><div class="mba-state__text">{esc(text)}</div></div></div>')
 
 
-def filter_summary(f) -> None:
-    """Идэвхтэй (анхдагчаас өөр) шүүлтүүрийг чипээр харуулна; анхдагч төлөвт юу ч зурахгүй."""
+def filter_summary(f, use) -> None:
+    """Идэвхтэй (анхдагчаас өөр) шүүлтүүрийг чипээр харуулна; анхдагч төлөвт юу ч зурахгүй.
+    use = тухайн хуудасны ашигладаг шүүлтүүр (data_access.PAGE_FILTERS): нөлөөгүй шүүлтүүрийг идэвхтэй мэт харуулахгүй."""
     chips = []
-    if f.teams:
+    if "teams" in use and f.teams:
         chips.append(("Баг", ", ".join(f.teams)))
-    if f.positions:
+    if "positions" in use and f.positions:
         chips.append(("Байрлал", ", ".join(f.positions)))
-    if f.import_status != "Бүгд":
+    if "import_status" in use and f.import_status != "Бүгд":
         chips.append(("Тоглогч", f.import_status.lower()))
-    if f.min_gp != 5:
+    if "min_gp" in use and f.min_gp != 5:
         chips.append(("Доод хязгаар", f"{f.min_gp}+ тоглолт"))
-    if not f.show_ci:
+    if "show_ci" in use and not f.show_ci:
         chips.append(("Магадлалтай хүрээ", "нуусан"))
-    if f.highlight_team:
+    if "highlight_team" in use and f.highlight_team:
         chips.append(("Онцолсон", f.highlight_team))
     if chips:
         from data_access import reset_filters  # data_access нь ui-г зөвхөн функц дотроос импортолдог
